@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Unit 03: Restore Mechanics, `NORECOVERY` / `STANDBY`, `STOPAT` (Point-in-Time Recovery) &amp; Page-Level Restore</title>
+  <style>
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-alt: #f1f5f9;
+  --text: #0f172a;
+  --muted: #475569;
+  --border: #e2e8f0;
+  --primary: #1d4ed8;
+  --primary-soft: #dbeafe;
+  --accent: #0f766e;
+  --code-bg: #0f172a;
+  --code-text: #e2e8f0;
+  --inline-code-bg: #e2e8f0;
+  --inline-code-text: #0f172a;
+  --warn-bg: #fef3c7;
+  --warn-border: #d97706;
+  --tip-bg: #dcfce7;
+  --tip-border: #16a34a;
+  --note-bg: #e0f2fe;
+  --note-border: #0284c7;
+  --imp-bg: #f3e8ff;
+  --imp-border: #7c3aed;
+}
+
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-alt: #1e293b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --border: #334155;
+  --primary: #60a5fa;
+  --primary-soft: #1e3a8a;
+  --accent: #2dd4bf;
+  --code-bg: #020617;
+  --code-text: #e2e8f0;
+  --inline-code-bg: #1e293b;
+  --inline-code-text: #93c5fd;
+  --warn-bg: #451a03;
+  --warn-border: #f59e0b;
+  --tip-bg: #052e16;
+  --tip-border: #22c55e;
+  --note-bg: #082f49;
+  --note-border: #38bdf8;
+  --imp-bg: #2e1065;
+  --imp-border: #a78bfa;
+}
+
+* { box-sizing: border-box; }
+html { font-size: 16px; scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 2.05;
+  direction: rtl;
+  text-align: right;
+  word-spacing: 0.03em;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.topbar a { color: var(--primary); text-decoration: none; font-weight: 700; }
+.topbar-nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+.theme-btn {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.85rem;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.container {
+  max-width: 980px;
+  margin: 1.5rem auto 3rem;
+  padding: 2rem 2.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+}
+
+h1, h2, h3, h4 {
+  color: var(--text);
+  font-weight: 800;
+  line-height: 1.4;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+h1 {
+  font-size: 1.9rem;
+  border-bottom: 3px solid var(--primary);
+  padding-bottom: 0.6rem;
+  margin: 0 0 1.2rem 0;
+}
+h2 {
+  font-size: 1.4rem;
+  margin: 2.2rem 0 0.9rem 0;
+  padding-right: 0.75rem;
+  border-right: 4px solid var(--primary);
+}
+h3 { font-size: 1.12rem; margin: 1.6rem 0 0.7rem 0; color: var(--primary); }
+
+p { margin: 0.9rem 0; }
+ul, ol { padding-right: 1.6rem; margin: 0.8rem 0 1rem 0; }
+li { margin: 0.55rem 0; line-height: 1.95; }
+
+a { color: var(--primary); }
+bdi { unicode-bidi: isolate; }
+
+code {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  font-size: 0.84em;
+  background: var(--inline-code-bg);
+  color: var(--inline-code-text);
+  padding: 0.06rem 0.38rem;
+  margin: 0 0.16rem;
+  border-radius: 5px;
+  direction: ltr;
+  unicode-bidi: isolate;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+pre, .codehilite {
+  direction: ltr !important;
+  text-align: left !important;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border-radius: 10px;
+  padding: 0.95rem 1.2rem;
+  overflow-x: auto;
+  margin: 1.2rem 0;
+  border: 1px solid #1e293b;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+pre code, .codehilite code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Pygments Highlighting (One-Dark inspired) */
+.codehilite .k, .codehilite .kd, .codehilite .kn, .codehilite .kr { color: #c084fc; font-weight: 600; }
+.codehilite .s, .codehilite .s1, .codehilite .s2 { color: #86efac; }
+.codehilite .c, .codehilite .c1, .codehilite .cm { color: #94a3b8; font-style: italic; }
+.codehilite .mi, .codehilite .mf, .codehilite .m { color: #fbbf24; }
+.codehilite .nf, .codehilite .nb { color: #38bdf8; }
+.codehilite .o { color: #f472b6; }
+.codehilite .nv { color: #fdba74; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.2rem 0;
+  font-size: 0.93rem;
+  break-inside: avoid;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 0.65rem 0.85rem;
+  vertical-align: top;
+}
+th {
+  background: var(--surface-alt);
+  font-weight: 700;
+  color: var(--text);
+}
+tr:nth-child(even) td { background: rgba(148, 163, 184, 0.06); }
+
+blockquote {
+  margin: 1rem 0;
+  padding: 0.9rem 1.2rem;
+  border-right: 4px solid var(--note-border);
+  background: var(--note-bg);
+  border-radius: 8px;
+  break-inside: avoid;
+}
+blockquote.callout-warning { border-right-color: var(--warn-border); background: var(--warn-bg); }
+blockquote.callout-tip { border-right-color: var(--tip-border); background: var(--tip-bg); }
+blockquote.callout-important { border-right-color: var(--imp-border); background: var(--imp-bg); }
+
+details {
+  margin: 1rem 0;
+  padding: 0.8rem 1.1rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  break-inside: avoid;
+}
+summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.toc-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.9rem 1.25rem;
+  margin-bottom: 1.5rem;
+  break-inside: avoid;
+}
+.toc-box h3 { margin: 0 0 0.5rem 0; font-size: 1.05rem; }
+.toc-box ul {
+  margin: 0;
+  padding-right: 1.2rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem 1.5rem;
+  list-style-type: disc;
+}
+.toc-box ul ul { display: none; }
+.toc-box li { margin: 0.15rem 0; font-size: 0.92rem; }
+
+.mermaid-box {
+  direction: ltr;
+  text-align: center;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+  margin: 1.2rem 0;
+  break-inside: avoid;
+}
+.mermaid-fallback {
+  direction: ltr;
+  text-align: left;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+.card {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.1rem 1.25rem;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.card:hover { transform: translateY(-2px); border-color: var(--primary); }
+.card-title { font-weight: 800; color: var(--primary); font-size: 1.05rem; margin-bottom: 0.3rem; }
+.card-meta { font-size: 0.85rem; color: var(--muted); }
+
+@media print {
+  @page { size: A4; margin: 16mm 14mm; }
+  body { background: #fff !important; color: #000 !important; font-size: 10.5pt; line-height: 1.95; }
+  p { margin: 0.75rem 0; }
+  li { margin: 0.45rem 0; line-height: 1.9; }
+  code { font-size: 0.82em; padding: 0.04rem 0.32rem; margin: 0 0.14rem; }
+  .topbar, .theme-btn { display: none !important; }
+  .container { max-width: 100%; margin: 0; padding: 0; border: none; box-shadow: none; }
+  pre, .codehilite {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    padding: 0.75rem 0.95rem !important;
+    margin: 1rem 0 !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+  .mermaid-box { break-inside: avoid; padding: 0.6rem; }
+  .mermaid-box svg { max-width: 100% !important; max-height: 220mm !important; height: auto !important; }
+  .codehilite .k, .codehilite .kd, .codehilite .kn, .codehilite .kr { color: #6d28d9 !important; }
+  .codehilite .s, .codehilite .s1, .codehilite .s2 { color: #15803d !important; }
+  .codehilite .c, .codehilite .c1, .codehilite .cm { color: #64748b !important; }
+  .codehilite .nf, .codehilite .nb { color: #0369a1 !important; }
+  .codehilite .mi, .codehilite .mf, .codehilite .m { color: #b45309 !important; }
+  details { border: 1px solid #cbd5e1; break-inside: auto !important; }
+  details[open] > summary { margin-bottom: 0.4rem; }
+}
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="topbar-nav">
+      <a href="00-index.html">🏠 الرئيسية</a>
+      <a href="practice.html">🧪 التدريبات (Practice)</a><a href="resources.html">📚 المصادر (Resources)</a>
+    </nav>
+    <button id="themeToggle" class="theme-btn" type="button">🌓 تبديل المظهر</button>
+  </header>
+  <main class="container">
+    <div class="toc-box"><h3>فهرس المحتويات (Table of Contents)</h3><div class="toc">
+<ul>
+<li><a dir="ltr" href="#1-slide-recap" style="display:inline-block;">1. Slide Recap</a></li>
+<li><a dir="ltr" href="#2-from-zero" style="display:inline-block;">2. From Zero</a></li>
+<li><a dir="ltr" href="#3-deep-dive" style="display:inline-block;">3. Deep Dive</a></li>
+<li><a dir="ltr" href="#4-beyond-the-slides" style="display:inline-block;">4. Beyond the Slides</a></li>
+<li><a dir="ltr" href="#5-comparisons" style="display:inline-block;">5. Comparisons</a></li>
+<li><a dir="ltr" href="#6-definitions" style="display:inline-block;">6. Definitions</a></li>
+<li><a dir="ltr" href="#7-real-world-usage" style="display:inline-block;">7. Real-World Usage</a></li>
+<li><a dir="ltr" href="#8-common-mistakes" style="display:inline-block;">8. Common Mistakes</a></li>
+<li><a dir="ltr" href="#9-best-practices" style="display:inline-block;">9. Best Practices</a></li>
+<li><a dir="ltr" href="#10-senior-insights" style="display:inline-block;">10. Senior Insights</a></li>
+<li><a dir="ltr" href="#11-interview-questions" style="display:inline-block;">11. Interview Questions</a></li>
+<li><a dir="ltr" href="#12-cheat-sheet" style="display:inline-block;">12. Cheat Sheet</a></li>
+</ul>
+</div>
+</div>
+    <h1 id="unit-03-restore-mechanics-norecovery-standby-stopat-point-in-time-recovery-page-level-restore">Unit 03: Restore Mechanics, <code dir="ltr">NORECOVERY</code> / <code dir="ltr">STANDBY</code>, <code dir="ltr">STOPAT</code> (Point-in-Time Recovery) &amp; Page-Level Restore</h1>
+<blockquote>
+<p><strong>Official Source Basis:</strong> Microsoft Learn — <em>Restore a SQL Server Database to a Point in Time (Full Recovery Model)</em> &amp; <em>Back up and Restore of SQL Server Databases</em><br/>
+<strong>Target Engine:</strong> Microsoft SQL Server (2016+ / 2019 / 2022 / 2025)</p>
+</blockquote>
+<hr/>
+<h2 dir="ltr" id="1-slide-recap" style="text-align: right;">1. Slide Recap</h2>
+<p>استناداً إلى وثائق <strong>Microsoft Learn</strong> الرسمية، الاسترداد (<strong>Restore &amp; Recovery</strong>) في <bdi dir="ltr">SQL Server</bdi> يتكون من ثلاث مراحل داخلية صارمة:</p>
+<ol>
+<li><strong>Data Copy Phase:</strong> نسخ جميع صفحات البيانات والـ <bdi dir="ltr">Log</bdi> من ملفات الـ <bdi dir="ltr">Backup</bdi> إلى ملفات قاعدة البيانات على الديسك.</li>
+<li><strong>Redo (Roll Forward) Phase:</strong> إعادة تطبيق كل المعاملات المعتمدة (<code dir="ltr">Committed</code>) المسجلة في الـ <bdi dir="ltr">Transaction Log</bdi> حتى نقطة الاسترداد المطلوبة (<code dir="ltr">STOPAT</code> أو نهاية السلسلة).</li>
+<li><strong>Undo (Roll Back) Phase:</strong> التراجع عن أي معاملات غير مكتملة (<code dir="ltr">Uncommitted</code>) وقت نقطة الاسترداد، ثم فتح قاعدة البيانات للمستخدمين (<code dir="ltr">ONLINE</code>).</li>
+</ol>
+<p><strong>خيارات حالة قاعدة البيانات بعد كل خطوة <code dir="ltr">RESTORE</code>:</strong></p>
+<ul>
+<li><strong><code dir="ltr">WITH NORECOVERY</code>:</strong> ينفذ <bdi dir="ltr">Data Copy</bdi> و <bdi dir="ltr">Redo</bdi> فقط <strong>ولا ينفذ <bdi dir="ltr">Undo</bdi></strong>، وتظل القاعدة في حالة <strong><code dir="ltr">RESTORING</code></strong> (غير متاحة للمستخدمين) لقبول ملفات <bdi dir="ltr">Differential</bdi> أو <bdi dir="ltr">Log</bdi> إضافية! يُستخدم في <strong>كل خطوة عدا الخطوة الأخيرة</strong>.</li>
+<li><strong><code dir="ltr">WITH RECOVERY</code>:</strong> الخيار الافتراضي — ينفذ الـ <bdi dir="ltr">Undo</bdi> ويفتح القاعدة <strong><code dir="ltr">ONLINE</code></strong> للمستخدمين؛ وبمجرد تنفيذه <strong>لا يمكنك تطبيق أي <bdi dir="ltr">Log Backups</bdi> إضافية!</strong></li>
+<li><strong><code dir="ltr">WITH STANDBY = 'undo_file.trn'</code>:</strong> حل وسط عبقري؛ ينفذ <bdi dir="ltr">Undo</bdi> مؤقت ويحفظ تفاصيله في ملف خارجي فتصبح القاعدة <strong><code dir="ltr">STANDBY / READ-ONLY</code></strong> (تقدر تعمل <code dir="ltr">SELECT</code> وتتحقق هل البيانات رجعت قبل الحذف الخطأ ولا لأ!)، ومع ذلك تقدر تكمل تطبيق الـ <bdi dir="ltr">Log Backups</bdi> التالية!</li>
+<li><strong>Point-in-Time Recovery (<code dir="ltr">WITH STOPAT = 'YYYY-MM-DDTHH:MM:SS'</code>):</strong> يوقف الـ <bdi dir="ltr">Roll Forward</bdi> عند ثانية محددة بدقة (قبل تنفيذ <code dir="ltr">DELETE</code> أو <code dir="ltr">DROP TABLE</code> الكارثي بثانية واحدة!).</li>
+<li><strong>خيار <code dir="ltr">WITH MOVE</code>:</strong> يُستخدم عند الاسترداد على سيرفر آخر أو تحت اسم قاعدة جديد لنقل ملفات <code dir="ltr">.mdf</code> و <code dir="ltr">.ldf</code> لمسارات جديدة على الديسك.</li>
+</ul>
+<blockquote class="callout-warning">
+<p>⚠️ تنبيه:
+<strong><bdi dir="ltr">Common Misconceptions Corrected</bdi> (تصحيحات حرجة من <bdi dir="ltr">Microsoft Learn</bdi>):</strong>
+1. <strong>نسيان <code dir="ltr">WITH NORECOVERY</code> في الخطوة الأولى:</strong> الخيار الافتراضي لـ <code dir="ltr">RESTORE DATABASE</code> هو <strong><code dir="ltr">WITH RECOVERY</code></strong>! لو نسيت كتابة <code dir="ltr">NORECOVERY</code> أثناء استرداد الـ <bdi dir="ltr">Full Backup</bdi>، هيفتح <bdi dir="ltr">SQL Server</bdi> القاعدة <code dir="ltr">ONLINE</code> فوراً، ولما تيجي تسترجع الـ <bdi dir="ltr">Differential</bdi> أو الـ <bdi dir="ltr">Log</bdi> بعدها هيفشل بـ <strong><code dir="ltr">Msg 3117: The log or differential backup cannot be restored because no files are ready to rollforward</code></strong> وهتضطر تعيد استرداد الـ <bdi dir="ltr">Full Backup</bdi> من الأول!
+2. <strong>الـ <code dir="ltr">STOPAT</code> يجب أن يُكتب على كل ملفات الـ <bdi dir="ltr">Log</bdi> في السلسلة:</strong> لو عندك <code dir="ltr">Log1</code> و <code dir="ltr">Log2</code> و <code dir="ltr">Log3</code> وعايز توقف عند وقت موجود جوه <code dir="ltr">Log2</code>، يوصي <bdi dir="ltr">Microsoft Learn</bdi> بكتابة <strong><code dir="ltr">STOPAT = '2026-12-16T14:30:00'</code></strong> مع <code dir="ltr">NORECOVERY</code> على كل جملة <code dir="ltr">RESTORE LOG</code> حتى يتوقف <bdi dir="ltr">SQL Server</bdi> تلقائياً عند اللحظة الدقيقة دون تجاوزها.</p>
+</blockquote>
+<hr/>
+<h2 dir="ltr" id="2-from-zero" style="text-align: right;">2. From Zero</h2>
+<p>تخيل إن مبرمج <bdi dir="ltr">Junior</bdi> عمل <code dir="ltr">DELETE FROM dbo.Orders;</code> بدون <code dir="ltr">WHERE</code> على سيرفر الإنتاج الساعة <strong>14:30:05</strong>! إزاي بترجّع الزمن لـ <strong>14:30:00</strong>؟</p>
+<ol>
+<li>أول حاجة بتاخد <strong>Tail-Log Backup</strong> (كأنك بتجمّد شريط الكاميرا في اللحظة دي عشان تسجل آخر دقايق قبل الكارثة).</li>
+<li>بتجيب <strong>الـ <bdi dir="ltr">Full Backup</bdi></strong> بتاع يوم الأحد وتحطه على الترابيزة وتقول لـ <bdi dir="ltr">SQL Server:</bdi> <strong>"استنى ماتفتحش الباب للمستخدمين (<code dir="ltr">WITH NORECOVERY</code>)، لسه فيه ورق جاي!"</strong>.</li>
+<li>بتجيب <strong>آخر <bdi dir="ltr">Differential Backup</bdi></strong> (بتاع الصبح) وتحطه فوقه وتقول: <strong>"لسه (<code dir="ltr">WITH NORECOVERY</code>)!"</strong>.</li>
+<li>بتجيب ملفات <strong>الـ <bdi dir="ltr">Transaction Log</bdi></strong> بالترتيب وتقول على آخر واحد: <strong>"امشي بالزمن لحد <code dir="ltr">14:30:00</code> بالظبط ووقف (<code dir="ltr">WITH STOPAT = '2026-12-16T14:30:00', RECOVERY</code>)!"</strong>.</li>
+<li><bdi dir="ltr">SQL Server</bdi> يرجعلك جدول <code dir="ltr">Orders</code> كامل كأن الـ <code dir="ltr">DELETE</code> ما حصلش أبداً!</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="3-deep-dive" style="text-align: right;">3. Deep Dive</h2>
+<h3 dir="ltr" id="31-complete-end-to-end-point-in-time-restore-sequence-verified-on-sql-server-2025" style="text-align: right;">3.1 Complete End-to-End Point-in-Time Restore Sequence (Verified on SQL Server 2025)</h3>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- 1) استرداد Full Backup باسم جديد (للفحص الجانبي Side-by-Side بدون تعطيل الإنتاج!)</span>
+<span class="c1">-- نستخدم WITH MOVE لتغيير مسار الملفات الفيزيائية + NORECOVERY لانتظار Diff و Log</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Restored</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Full.bak'</span>
+<span class="k">WITH</span>
+<span class="w">    </span><span class="k">MOVE</span><span class="w"> </span><span class="n">N</span><span class="s1">'StudyGuide_Session11_Lab'</span><span class="w">     </span><span class="k">TO</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Restored.mdf'</span><span class="p">,</span>
+<span class="w">    </span><span class="k">MOVE</span><span class="w"> </span><span class="n">N</span><span class="s1">'StudyGuide_Session11_Lab_log'</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Restored_log.ldf'</span><span class="p">,</span>
+<span class="w">    </span><span class="n">NORECOVERY</span><span class="p">,</span>
+<span class="w">    </span><span class="k">REPLACE</span><span class="p">,</span>
+<span class="w">    </span><span class="n">STATS</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">25</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 2) استرداد آخر Differential Backup فقط مع NORECOVERY</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Restored</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Diff.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">NORECOVERY</span><span class="p">,</span><span class="w"> </span><span class="n">STATS</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">25</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 3) استرداد Transaction Log Backup حتى نقطة زمنية محددة (STOPAT) مع NORECOVERY</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="n">LOG</span><span class="w"> </span><span class="n">StudyGuide_Session11_Restored</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Log1.trn'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">NORECOVERY</span><span class="p">,</span>
+<span class="w">     </span><span class="n">STOPAT</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'2026-12-16T23:59:59'</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 4) فتح قاعدة البيانات ONLINE للمستخدمين</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Restored</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">RECOVERY</span><span class="p">;</span>
+<span class="k">GO</span>
+</code></pre></div>
+<h3 dir="ltr" id="32-side-by-side-restore-pattern-recovering-a-deleted-table-without-taking-production-offline" style="text-align: right;">3.2 Side-by-Side Restore Pattern (Recovering a Deleted Table Without Taking Production Offline!)</h3>
+<p>من أذكى الحيل العملية التي يطبقها الـ <bdi dir="ltr">Senior DBAs:</bdi> لو مطور حذف جدولاً واحداً فقط (<code dir="ltr">dbo.Orders</code>) بالخطأ، <strong>لا تسترجع الإنتاج كله وتضيع شغل باقي الجداول!</strong> بدلاً من ذلك:</p>
+<ol>
+<li>استرجع الـ <bdi dir="ltr">Full + Diff + Logs</bdi> (مع <code dir="ltr">STOPAT</code> قبل الحذف بثانية) إلى <strong>قاعدة بيانات جديدة مؤقتة</strong> (<code dir="ltr">ProductionDB_Recovery</code>) باستخدام <strong><code dir="ltr">WITH MOVE</code></strong>.</li>
+<li>انسخ الصفوف المحذوفة فقط من <code dir="ltr">ProductionDB_Recovery.dbo.Orders</code> إلى <code dir="ltr">ProductionDB.dbo.Orders</code> (باستخدام <code dir="ltr">SET IDENTITY_INSERT ON</code> عند الحاجة).</li>
+<li>احذف <code dir="ltr">ProductionDB_Recovery</code> — بذلك أنقذت الجدول بدون أي <bdi dir="ltr">Downtime</bdi> لباقي النظام!</li>
+</ol>
+<h3 dir="ltr" id="33-online-page-level-restore-enterprise-edition-full-recovery-model" style="text-align: right;">3.3 Online Page-Level Restore (Enterprise Edition &amp; Full Recovery Model)</h3>
+<p>لو تلفت صفحة بيانات واحدة فقط (<code dir="ltr">8 KB</code> مثلاً <bdi dir="ltr">File 1</bdi>, <bdi dir="ltr">Page 57</bdi>) وظهرت في جدول <code dir="ltr">msdb.dbo.suspect_pages</code> بسبب <bdi dir="ltr">Bad Disk Sector</bdi>، مش محتاج تعمل <bdi dir="ltr">Restore</bdi> لـ 2 <bdi dir="ltr">TB</bdi>! يمكنك استرداد <strong>تلك الصفحة الواحدة فقط</strong>:</p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- مثال توضيحي (يتطلب FULL Recovery Model + Tail-Log Backup)</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">ProductionDB</span><span class="w"> </span><span class="n">PAGE</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'1:57'</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Backups\ProductionDB_Full.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">NORECOVERY</span><span class="p">;</span>
+<span class="c1">-- يليها RESTORE LOG لكل الـ Logs منذ الـ Full + Tail-Log + WITH RECOVERY</span>
+</code></pre></div>
+<hr/>
+<h2 dir="ltr" id="4-beyond-the-slides" style="text-align: right;">4. Beyond the Slides</h2>
+<ol>
+<li>
+<p><strong>استخدام <code dir="ltr">WITH STANDBY</code> للبحث عن اللحظة الدقيقة للكارثة:</strong>
+   لو المطور مش فاكر هو عمل <code dir="ltr">DELETE</code> الساعة <code dir="ltr">14:25</code> ولا <code dir="ltr">14:28</code>، بدل ما تعيد الـ <bdi dir="ltr">Restore</bdi> من الصفر كل مرة، استرجع بـ <strong><code dir="ltr">WITH STANDBY = N'C:\Temp\Undo.trn', STOPAT = '14:25:00'</code></strong>. افحص الجدول بـ <code dir="ltr">SELECT COUNT(*)</code>: لو الصفوف موجودة، كمل بـ <code dir="ltr">RESTORE LOG ProductionDB WITH STANDBY = N'C:\Temp\Undo.trn', STOPAT = '14:27:00'</code> لحد ما توصل لآخر ثانية سليمة، ثم نفذ <strong><code dir="ltr">RESTORE DATABASE ProductionDB WITH RECOVERY</code></strong>!</p>
+</li>
+<li>
+<p><strong>استرداد قاعدة بيانات إلى نقطة محددة بـ <bdi dir="ltr">Marked Transaction</bdi> (<code dir="ltr">WITH STOPBEFOREMARK</code>):</strong>
+   عند تنفيذ <bdi dir="ltr">Release / Migration</bdi> خطير، يمكنك كتابة <code dir="ltr">BEGIN TRANSACTION DeployV2 WITH MARK N'Before V2 Migration';</code> فيسجل <bdi dir="ltr">SQL Server</bdi> علامة مسماة في <code dir="ltr">msdb.dbo.logmarkhistory</code> تتيح لك الاسترداد بـ <strong><code dir="ltr">STOPBEFOREMARK = 'DeployV2'</code></strong> بدلاً من تخمين التوقيت بالثانية!</p>
+</li>
+<li>
+<p><strong>الـ <bdi dir="ltr">Restore</bdi> لا يوقفك عند <code dir="ltr">Single-User</code> إلا عند الكتابة فوق قاعدة موجودة:</strong>
+   لو بتعمل <bdi dir="ltr">Restore</bdi> فوق قاعدة موجودة بالفعل وعليها مستخدمين، هتضرب <code dir="ltr">Msg 3101: Exclusive access could not be obtained</code>. الحل:
+   <code dir="ltr">ALTER DATABASE YourDB SET SINGLE_USER WITH ROLLBACK IMMEDIATE;</code> قبل الـ <bdi dir="ltr">Restore</bdi>، وبعد انتهاء الـ <bdi dir="ltr">Restore</bdi> تعود القاعدة لـ <code dir="ltr">MULTI_USER</code> تلقائياً!</p>
+</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="5-comparisons" style="text-align: right;">5. Comparisons</h2>
+<h3 dir="ltr" id="51-with-norecovery-vs-with-recovery-vs-with-standby" style="text-align: right;">5.1 <code dir="ltr">WITH NORECOVERY</code> vs <code dir="ltr">WITH RECOVERY</code> vs <code dir="ltr">WITH STANDBY</code></h3>
+<table>
+<thead>
+<tr>
+<th>الخيار</th>
+<th>حالة قاعدة البيانات بعد التنفيذ</th>
+<th>هل يمكن للمستخدمين القراءة (<code dir="ltr">SELECT</code>)؟</th>
+<th>هل يمكن تطبيق <code dir="ltr">Diff</code> أو <code dir="ltr">Log</code> بعده؟</th>
+<th>متى تستخدمه؟</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code dir="ltr">WITH NORECOVERY</code></strong></td>
+<td><code dir="ltr">RESTORING</code></td>
+<td><strong>لا</strong></td>
+<td><strong>نعم</strong></td>
+<td>في كل خطوات سلسلة الاسترداد عدا الخطوة الأخيرة</td>
+</tr>
+<tr>
+<td><strong><code dir="ltr">WITH RECOVERY</code></strong></td>
+<td><code dir="ltr">ONLINE</code> (Read/Write)</td>
+<td><strong>نعم (قراءة وكتابة)</strong></td>
+<td><strong>لا (انتهت السلسلة!)</strong></td>
+<td>في الخطوة الأخيرة فقط لفتح القاعدة للمستخدمين</td>
+</tr>
+<tr>
+<td><strong><code dir="ltr">WITH STANDBY</code></strong></td>
+<td><code dir="ltr">STANDBY / READ-ONLY</code></td>
+<td><strong>نعم (قراءة فقط)</strong></td>
+<td><strong>نعم</strong> (بشرط بقاء ملف الـ <bdi dir="ltr">Undo</bdi>)</td>
+<td>للتحقق من البيانات بين ملفات الـ <bdi dir="ltr">Log</bdi> أو في <bdi dir="ltr">Log Shipping</bdi></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Decision Rule:</strong> استخدم <strong><code dir="ltr">NORECOVERY</code></strong> كقاعدة عامة في كل الخطوات الوسيطة، واستخدم <strong><code dir="ltr">STANDBY</code></strong> فقط عندما تحتاج فحص البيانات بـ <code dir="ltr">SELECT</code> للعثور على لحظة الحذف الدقيقة، واختم دائماً بـ <strong><code dir="ltr">RECOVERY</code></strong>.</p>
+<hr/>
+<h2 dir="ltr" id="6-definitions" style="text-align: right;">6. Definitions</h2>
+<ul>
+<li><strong>Point-in-Time Recovery (PITR):</strong> استعادة قاعدة البيانات إلى لحظة زمنية محددة بدقة الثانية باستخدام <code dir="ltr">FULL</code> <bdi dir="ltr">Recovery Model</bdi> وسلسلة متصلة من <code dir="ltr">BACKUP LOG</code> مع خيار <code dir="ltr">STOPAT</code>.</li>
+<li><strong>Redo / Undo Phases:</strong> مرحلتا استرداد الـ <bdi dir="ltr">Transaction Log</bdi>؛ <code dir="ltr">Redo</code> يعيد تطبيق المعاملات المعتمدة، و <code dir="ltr">Undo</code> يتراجع عن المعاملات المفتوحة غير المعتمدة.</li>
+<li><strong><code dir="ltr">WITH MOVE</code>:</strong> خيار في <code dir="ltr">RESTORE DATABASE</code> يحدد مسارات جديدة للملفات الفيزيائية (<code dir="ltr">.mdf</code> و <code dir="ltr">.ldf</code>) عند الاسترداد على سيرفر مختلف أو باسم قاعدة جديد.</li>
+<li><strong><code dir="ltr">WITH REPLACE</code>:</strong> خيار يجبر <bdi dir="ltr">SQL Server</bdi> على الكتابة فوق قاعدة بيانات موجودة بالفعل حتى لو لم يؤخذ لها <bdi dir="ltr">Tail-Log Backup</bdi> (استخدمه بحذر شديد!).</li>
+<li><strong>Page-Level Restore:</strong> استرداد صفحات <code dir="ltr">8 KB</code> تالفة محددة فقط دون الحاجة لاسترداد كامل قاعدة البيانات (مدعوم في <code dir="ltr">FULL</code> Recovery Model).</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="7-real-world-usage" style="text-align: right;">7. Real-World Usage</h2>
+<p>في بيئات الإنتاج الحقيقية، تُنفذ الشركات <strong>Disaster Recovery (DR) Drills</strong> شهرية آلية:</p>
+<ol>
+<li>سكريبت <bdi dir="ltr">PowerShell</bdi> (أو <code dir="ltr">dbatools</code> — <code dir="ltr">Test-DbaLastBackup</code>) يأخذ أحدث <bdi dir="ltr">Full + Diff + Logs</bdi> من التخزين الخارجي.</li>
+<li>يستردها تلقائياً على سيرفر اختبار معزول مع قياس الزمن الفعلي ومقارنته بـ <strong>RTO</strong> المتفق عليه.</li>
+<li>يشغل <code dir="ltr">DBCC CHECKDB WITH NO_INFOMSGS</code> للتحقق من خلو القاعدة من أي تلف منطقي أو فيزيائي.</li>
+<li>يرسل تقريراً لفريق الـ <bdi dir="ltr">SRE/DBA</bdi> ويحذف قاعدة الاختبار.</li>
+</ol>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- فحص تقدم عمليات BACKUP و RESTORE الجارية لحظياً (كم % انتهى ومتى ستنتهي؟)</span>
+<span class="k">SELECT</span>
+<span class="w">    </span><span class="n">session_id</span><span class="p">,</span>
+<span class="w">    </span><span class="n">command</span><span class="p">,</span>
+<span class="w">    </span><span class="n">percent_complete</span><span class="p">,</span>
+<span class="w">    </span><span class="n">estimated_completion_time</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">60000</span><span class="p">.</span><span class="mi">0</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">EstMinutesRemaining</span><span class="p">,</span>
+<span class="w">    </span><span class="n">start_time</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">sys</span><span class="p">.</span><span class="n">dm_exec_requests</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="n">command</span><span class="w"> </span><span class="k">IN</span><span class="w"> </span><span class="p">(</span><span class="s1">'BACKUP DATABASE'</span><span class="p">,</span><span class="w"> </span><span class="s1">'BACKUP LOG'</span><span class="p">,</span><span class="w"> </span><span class="s1">'RESTORE DATABASE'</span><span class="p">,</span><span class="w"> </span><span class="s1">'RESTORE LOG'</span><span class="p">);</span>
+</code></pre></div>
+<hr/>
+<h2 dir="ltr" id="8-common-mistakes" style="text-align: right;">8. Common Mistakes</h2>
+<h3 id="mistake-1-with-replace-tail-log-backup"><bdi dir="ltr">Mistake 1:</bdi> استخدام <code dir="ltr">WITH REPLACE</code> دون أخذ <bdi dir="ltr">Tail-Log Backup</bdi> أولاً</h3>
+<p><strong><bdi dir="ltr">BAD</bdi> (يمسح آخر معاملات معتمدة في الـ <bdi dir="ltr">Active Log</bdi> للأبد!):</strong></p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- خطأ فادح: تجاوز تحذير SQL Server بـ REPLACE بدون Tail-Log Backup!</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">ProductionDB</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Backups\Prod_Full.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="k">REPLACE</span><span class="p">,</span><span class="w"> </span><span class="n">RECOVERY</span><span class="p">;</span>
+</code></pre></div>
+<p><strong><bdi dir="ltr">GOOD</bdi> (الصح — خذ <bdi dir="ltr">Tail-Log Backup</bdi> أولاً، ثم استرجع السلسلة بـ <code dir="ltr">NORECOVERY</code> ثم <code dir="ltr">RECOVERY</code>!):</strong></p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="n">BACKUP</span><span class="w"> </span><span class="n">LOG</span><span class="w"> </span><span class="n">ProductionDB</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Backups\Prod_TailLog.trn'</span><span class="w"> </span><span class="k">WITH</span><span class="w"> </span><span class="n">NO_TRUNCATE</span><span class="p">,</span><span class="w"> </span><span class="n">NORECOVERY</span><span class="p">;</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">ProductionDB</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Backups\Prod_Full.bak'</span><span class="w"> </span><span class="k">WITH</span><span class="w"> </span><span class="n">NORECOVERY</span><span class="p">;</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="n">LOG</span><span class="w"> </span><span class="n">ProductionDB</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Backups\Prod_TailLog.trn'</span><span class="w"> </span><span class="k">WITH</span><span class="w"> </span><span class="n">RECOVERY</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="mistake-2-with-move-restore-production-devstaging"><bdi dir="ltr">Mistake 2:</bdi> نسيان <code dir="ltr">WITH MOVE</code> عند عمل <bdi dir="ltr">Restore</bdi> لنسخة <bdi dir="ltr">Production</bdi> على سيرفر <bdi dir="ltr">Dev/Staging</bdi></h3>
+<p><strong>BAD:</strong> يفشل الأمر بـ <code dir="ltr">Msg 5133: Directory lookup for the file failed</code> أو يكتب فوق ملفات قاعدة بيانات أخرى!<br/>
+<strong>GOOD:</strong> نفذ <code dir="ltr">RESTORE FILELISTONLY FROM DISK = 'D:\Backups\Prod.bak'</code> أولاً لمعرفة الـ <code dir="ltr">LogicalName</code>، ثم استخدم <code dir="ltr">WITH MOVE 'LogicalData' TO 'D:\Data\Staging.mdf', MOVE 'LogicalLog' TO 'D:\Data\Staging_log.ldf'</code>.</p>
+<hr/>
+<h2 dir="ltr" id="9-best-practices" style="text-align: right;">9. Best Practices</h2>
+<ol>
+<li><strong>افحص <code dir="ltr">RESTORE FILELISTONLY</code> و <code dir="ltr">RESTORE HEADERONLY</code></strong> قبل تنفيذ أي <bdi dir="ltr">Restore</bdi> على الإنتاج للتأكد من أسماء الملفات والـ <bdi dir="ltr">LSN Chain</bdi> والتوقيت.</li>
+<li><strong>فضّل <bdi dir="ltr">Side-by-Side Restore</bdi></strong> (باسم قاعدة جديد + <code dir="ltr">WITH MOVE</code>) عند استعادة جدول محذوف أو صفوف مفقودة لتجنب إيقاف الإنتاج.</li>
+<li><strong>لا تفترض أن النسخ تعمل دون اختبار فعلي:</strong> أتمت اختبار الـ <code dir="ltr">RESTORE</code> + <code dir="ltr">DBCC CHECKDB</code> شهرياً ووثّق زمن الـ <bdi dir="ltr">RTO</bdi> الفعلي.</li>
+<li><strong>احفظ سكريبت الـ <bdi dir="ltr">Restore</bdi> الجاهز (<bdi dir="ltr">Runbook</bdi>) موثقاً خارج السيرفر</strong> بحيث لا تبحث عن الـ <bdi dir="ltr">Syntax</bdi> وأنت تحت ضغط الكارثة الساعة 3 فجراً!</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="10-senior-insights" style="text-align: right;">10. Senior Insights</h2>
+<ul>
+<li>
+<p><strong>لماذا الاسترداد يأخذ وقتاً أطول من المتوقع على الهاردات الجديدة؟ (<bdi dir="ltr">Instant File Initialization</bdi> — <bdi dir="ltr">IFI</bdi>):</strong>
+  تأكد أن حساب خدمة <bdi dir="ltr">SQL Server</bdi> (<code dir="ltr">NT Service\MSSQLSERVER</code>) يمتلك صلاحية الويندوز <strong><code dir="ltr">Perform Volume Maintenance Tasks</code> (<code dir="ltr">SE_MANAGE_VOLUME_NAME</code>)</strong>. بدونها، سيضطر <bdi dir="ltr">SQL Server</bdi> لتصفير ملف الـ <code dir="ltr">.mdf</code> (مثلاً 500 <bdi dir="ltr">GB</bdi>) بالكامل قبل نسخ أول بايت من الـ <bdi dir="ltr">Backup</bdi>، مما يضاعف الـ <bdi dir="ltr">RTO</bdi> للضعف!</p>
+</li>
+<li>
+<p><strong>مراقبة الـ <code dir="ltr">suspect_pages</code>:</strong> اربط نظام التنبيهات بجدول <code dir="ltr">msdb.dbo.suspect_pages</code>؛ ظهور أي صف فيه يعني تلف صفحة على الديسك (<bdi dir="ltr">Error</bdi> <code dir="ltr">823</code>/<code dir="ltr">824</code>) ويجب علاجه فوراً بـ <bdi dir="ltr">Page-Level Restore</bdi> قبل أن تتراكم الأخطاء!</p>
+</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="11-interview-questions" style="text-align: right;">11. Interview Questions</h2>
+<h3 id="q1-junior-with-norecovery-with-recovery-restore"><bdi dir="ltr">Q1</bdi> (<bdi dir="ltr">Junior</bdi>): إيه الفرق بين <code dir="ltr">WITH NORECOVERY</code> و <code dir="ltr">WITH RECOVERY</code> أثناء الـ <bdi dir="ltr">Restore</bdi>؟</h3>
+<p><strong>Model Answer:</strong>
+<strong><code dir="ltr">WITH NORECOVERY</code></strong> يبقي قاعدة البيانات في حالة <code dir="ltr">RESTORING</code> (لا ينفذ مرحلة <bdi dir="ltr">Undo</bdi> ولا يفتحها للمستخدمين) لكي تتمكن من تطبيق ملفات <bdi dir="ltr">Differential</bdi> أو <bdi dir="ltr">Transaction Log</bdi> إضافية بعدها؛ لذلك يُستخدم في كل خطوة عدا الأخيرة. أما <strong><code dir="ltr">WITH RECOVERY</code></strong> فينفذ مرحلة <bdi dir="ltr">Undo</bdi> ويفتح القاعدة <code dir="ltr">ONLINE</code> للمستخدمين، وبعده لا يمكن تطبيق أي ملفات إضافية.</p>
+<ul>
+<li><strong>Follow-up:</strong> ماذا لو نسيت كتابة <code dir="ltr">NORECOVERY</code> في استرداد الـ <bdi dir="ltr">Full Backup</bdi>؟ (الإجابة: الافتراضي هو <code dir="ltr">RECOVERY</code>، فتُفتح القاعدة <code dir="ltr">ONLINE</code> ويفشل تطبيق أي <bdi dir="ltr">Diff</bdi> أو <bdi dir="ltr">Log</bdi> بعدها وتضطر لإعادة استرداد الـ <bdi dir="ltr">Full</bdi>).</li>
+<li><strong>Red Flag Answer:</strong> "أقدر أعمل <code dir="ltr">RESTORE LOG</code> حتى بعد ما أعمل <code dir="ltr">WITH RECOVERY</code>."</li>
+</ul>
+<h3 id="q2-mid-delete-from-dboinvoices-where-1105-downtime"><bdi dir="ltr">Q2</bdi> (<bdi dir="ltr">Mid</bdi>): مبرمج نفّذ <code dir="ltr">DELETE FROM dbo.Invoices</code> بدون <code dir="ltr">WHERE</code> على الإنتاج الساعة 11:05 صباحاً! اشرح خطوات إنقاذ البيانات بأقل <bdi dir="ltr">Downtime</bdi> ممكن.</h3>
+<p><strong>Model Answer:</strong></p>
+<ol>
+<li>إذا كانت القاعدة على <code dir="ltr">FULL</code> <bdi dir="ltr">Recovery Model</bdi>، آخذ <strong><code dir="ltr">BACKUP LOG</code></strong> فوراً لالتقاط أحدث الحركات.</li>
+<li>بدلاً من استرداد الإنتاج بالكامل وتعطيل كل العملاء، أنفّذ <strong>Side-by-Side Restore</strong> إلى قاعدة بيانات مؤقتة (<code dir="ltr">ProductionDB_Recovery</code>) باستخدام <strong><code dir="ltr">WITH MOVE</code></strong> و <strong><code dir="ltr">WITH NORECOVERY</code></strong> للـ <bdi dir="ltr">Full +</bdi> آخر <bdi dir="ltr">Diff +</bdi> ملفات الـ <bdi dir="ltr">Log</bdi>، مع تحديد <strong><code dir="ltr">STOPAT = '2026-12-16T11:04:55'</code></strong> (قبل الحذف بـ 5 ثوانٍ) ثم <code dir="ltr">WITH RECOVERY</code>.</li>
+<li>أنقل الصفوف المحذوفة فقط من <code dir="ltr">ProductionDB_Recovery.dbo.Invoices</code> إلى الإنتاج (مع مراعاة <code dir="ltr">IDENTITY_INSERT</code> والـ <bdi dir="ltr">Foreign Keys</bdi>) ثم أحذف القاعدة المؤقتة.</li>
+<li><strong>Follow-up:</strong> ماذا لو لم نعرف الدقيقة بالضبط التي حدث فيها الحذف؟ (الإجابة: نستخدم <strong><code dir="ltr">WITH STANDBY</code></strong> بدلاً من <code dir="ltr">NORECOVERY</code> لنقرأ الجدول بـ <code dir="ltr">SELECT</code> بين خطوات الـ <code dir="ltr">STOPAT</code> حتى نجد الثانية الدقيقة!).</li>
+<li><strong>Red Flag Answer:</strong> "أعمل <code dir="ltr">RESTORE DATABASE ProductionDB WITH REPLACE</code> لنسخة امبارح بالليل واللي ضاع من الصبح يعوضه ربنا."</li>
+</ol>
+<h3 id="q3-senior-dr-rto-20-800-gb-restore-75-4-rto"><bdi dir="ltr">Q3</bdi> (<bdi dir="ltr">Senior</bdi>): في خطة <bdi dir="ltr">DR</bdi> لمؤسسة مالية، الـ <bdi dir="ltr">RTO</bdi> المطلوب هو 20 دقيقة لقاعدة بيانات حجمها 800 <bdi dir="ltr">GB</bdi>، لكن اختبار الـ <bdi dir="ltr">Restore</bdi> الفعلي استغرق 75 دقيقة! ما هي الـ 4 تحسينات الهندسية التي ستطبقها لتقليص الـ <bdi dir="ltr">RTO</bdi>؟</h3>
+<p><strong>Model Answer:</strong></p>
+<ol>
+<li><strong>تفعيل <bdi dir="ltr">Instant File Initialization</bdi> (<bdi dir="ltr">IFI</bdi>)</strong> لصلاحية حساب <bdi dir="ltr">SQL Server</bdi> لتجنب تصفير الـ 800 <bdi dir="ltr">GB</bdi> قبل النسخ.</li>
+<li><strong>استخدام <bdi dir="ltr">Backup Striping</bdi></strong> (تقسيم النسخة على 4–8 ملفات مع <code dir="ltr">BUFFERCOUNT</code> و <code dir="ltr">MAXTRANSFERSIZE</code>) + <code dir="ltr">WITH COMPRESSION</code> لمضاعفة سرعة القراءة من الديسك.</li>
+<li><strong>جدولة <bdi dir="ltr">Differential Backups</bdi> دورية</strong> (مثلاً كل 6 أو 12 ساعة) لتقليل عدد ملفات الـ <bdi dir="ltr">Transaction Log</bdi> التي تحتاج <bdi dir="ltr">Roll-Forward.</bdi></li>
+<li><strong>لـ <bdi dir="ltr">RTO</bdi> قريب من الصفر (ثوانٍ):</strong> الاعتماد على <strong>Always On Availability Groups</strong> (<bdi dir="ltr">Failover</bdi> فوري لـ <bdi dir="ltr">Secondary Replica</bdi> جاهز) بدلاً من الاعتماد على <bdi dir="ltr">Restore</bdi> من الديسك وحده!</li>
+<li><strong>Follow-up:</strong> هل يغني <bdi dir="ltr">Always On Availability Group</bdi> عن أخذ <bdi dir="ltr">Backups</bdi>؟ (الإجابة: <strong>أبداً!</strong> الـ <bdi dir="ltr">High Availability</bdi> يحميك من تعطل السيرفر، لكن لو شخص نفّذ <code dir="ltr">DROP TABLE</code> فالحذف ينتقل للـ <bdi dir="ltr">Secondary</bdi> في أجزاء من الثانية! الـ <bdi dir="ltr">Backup</bdi> وحده هو الذي يحميك من الأخطاء البشرية والـ <bdi dir="ltr">Logical Corruption</bdi>).</li>
+<li><strong>Red Flag Answer:</strong> "طالما عندنا <bdi dir="ltr">Always On AG</bdi> مش محتاجين <bdi dir="ltr">Backups</bdi> أصلاً."</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="12-cheat-sheet" style="text-align: right;">12. Cheat Sheet</h2>
+<table>
+<thead>
+<tr>
+<th>الخطوة / الخيار</th>
+<th>الأمر المختصر</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>الترتيب القياسي للـ <bdi dir="ltr">Restore</bdi></strong></td>
+<td><code dir="ltr">Tail-Log</code> -&gt; <code dir="ltr">Full (NORECOVERY)</code> -&gt; <code dir="ltr">آخر Diff فقط (NORECOVERY)</code> -&gt; <code dir="ltr">Logs بالترتيب (NORECOVERY)</code> -&gt; <code dir="ltr">الأخير (STOPAT + RECOVERY)</code></td>
+</tr>
+<tr>
+<td><strong>الاسترداد لمسار جديد</strong></td>
+<td><code dir="ltr">WITH MOVE 'LogicalData' TO 'D:\Data\db.mdf', MOVE 'LogicalLog' TO 'D:\Data\db_log.ldf'</code></td>
+</tr>
+<tr>
+<td><strong>الاسترداد لنقطة زمنية</strong></td>
+<td><code dir="ltr">RESTORE LOG DB FROM DISK = 'D:\Backups\Log.trn' WITH STOPAT = '2026-12-16T14:30:00', RECOVERY;</code></td>
+</tr>
+<tr>
+<td><strong>الفحص بين الـ <bdi dir="ltr">Logs</bdi></strong></td>
+<td><code dir="ltr">WITH STANDBY = N'C:\Temp\Undo.trn'</code></td>
+</tr>
+<tr>
+<td><strong>متابعة التقدم لحظياً</strong></td>
+<td><code dir="ltr">SELECT percent_complete FROM sys.dm_exec_requests WHERE command LIKE 'RESTORE%';</code></td>
+</tr>
+</tbody>
+</table>
+  </main>
+  <script>
+(function() {
+  const saved = localStorage.getItem('sg-theme');
+  if (saved) document.documentElement.setAttribute('data-theme', saved);
+  const btn = document.getElementById('themeToggle');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', cur);
+      localStorage.setItem('sg-theme', cur);
+    });
+  }
+})();
+</script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    if (window.mermaid) {
+      mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'loose' });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Unit 01: Recovery Models, Transaction Log Truncation &amp; RPO/RTO (نماذج الاسترداد وإدارة سجل المعاملات)</title>
+  <style>
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-alt: #f1f5f9;
+  --text: #0f172a;
+  --muted: #475569;
+  --border: #e2e8f0;
+  --primary: #1d4ed8;
+  --primary-soft: #dbeafe;
+  --accent: #0f766e;
+  --code-bg: #0f172a;
+  --code-text: #e2e8f0;
+  --inline-code-bg: #e2e8f0;
+  --inline-code-text: #0f172a;
+  --warn-bg: #fef3c7;
+  --warn-border: #d97706;
+  --tip-bg: #dcfce7;
+  --tip-border: #16a34a;
+  --note-bg: #e0f2fe;
+  --note-border: #0284c7;
+  --imp-bg: #f3e8ff;
+  --imp-border: #7c3aed;
+}
+
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-alt: #1e293b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --border: #334155;
+  --primary: #60a5fa;
+  --primary-soft: #1e3a8a;
+  --accent: #2dd4bf;
+  --code-bg: #020617;
+  --code-text: #e2e8f0;
+  --inline-code-bg: #1e293b;
+  --inline-code-text: #93c5fd;
+  --warn-bg: #451a03;
+  --warn-border: #f59e0b;
+  --tip-bg: #052e16;
+  --tip-border: #22c55e;
+  --note-bg: #082f49;
+  --note-border: #38bdf8;
+  --imp-bg: #2e1065;
+  --imp-border: #a78bfa;
+}
+
+* { box-sizing: border-box; }
+html { font-size: 16px; scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 2.05;
+  direction: rtl;
+  text-align: right;
+  word-spacing: 0.03em;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.topbar a { color: var(--primary); text-decoration: none; font-weight: 700; }
+.topbar-nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+.theme-btn {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.85rem;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.container {
+  max-width: 980px;
+  margin: 1.5rem auto 3rem;
+  padding: 2rem 2.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+}
+
+h1, h2, h3, h4 {
+  color: var(--text);
+  font-weight: 800;
+  line-height: 1.4;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+h1 {
+  font-size: 1.9rem;
+  border-bottom: 3px solid var(--primary);
+  padding-bottom: 0.6rem;
+  margin: 0 0 1.2rem 0;
+}
+h2 {
+  font-size: 1.4rem;
+  margin: 2.2rem 0 0.9rem 0;
+  padding-right: 0.75rem;
+  border-right: 4px solid var(--primary);
+}
+h3 { font-size: 1.12rem; margin: 1.6rem 0 0.7rem 0; color: var(--primary); }
+
+p { margin: 0.9rem 0; }
+ul, ol { padding-right: 1.6rem; margin: 0.8rem 0 1rem 0; }
+li { margin: 0.55rem 0; line-height: 1.95; }
+
+a { color: var(--primary); }
+bdi { unicode-bidi: isolate; }
+
+code {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  font-size: 0.84em;
+  background: var(--inline-code-bg);
+  color: var(--inline-code-text);
+  padding: 0.06rem 0.38rem;
+  margin: 0 0.16rem;
+  border-radius: 5px;
+  direction: ltr;
+  unicode-bidi: isolate;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+pre, .codehilite {
+  direction: ltr !important;
+  text-align: left !important;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border-radius: 10px;
+  padding: 0.95rem 1.2rem;
+  overflow-x: auto;
+  margin: 1.2rem 0;
+  border: 1px solid #1e293b;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+pre code, .codehilite code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Pygments Highlighting (One-Dark inspired) */
+.codehilite .k, .codehilite .kd, .codehilite .kn, .codehilite .kr { color: #c084fc; font-weight: 600; }
+.codehilite .s, .codehilite .s1, .codehilite .s2 { color: #86efac; }
+.codehilite .c, .codehilite .c1, .codehilite .cm { color: #94a3b8; font-style: italic; }
+.codehilite .mi, .codehilite .mf, .codehilite .m { color: #fbbf24; }
+.codehilite .nf, .codehilite .nb { color: #38bdf8; }
+.codehilite .o { color: #f472b6; }
+.codehilite .nv { color: #fdba74; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.2rem 0;
+  font-size: 0.93rem;
+  break-inside: avoid;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 0.65rem 0.85rem;
+  vertical-align: top;
+}
+th {
+  background: var(--surface-alt);
+  font-weight: 700;
+  color: var(--text);
+}
+tr:nth-child(even) td { background: rgba(148, 163, 184, 0.06); }
+
+blockquote {
+  margin: 1rem 0;
+  padding: 0.9rem 1.2rem;
+  border-right: 4px solid var(--note-border);
+  background: var(--note-bg);
+  border-radius: 8px;
+  break-inside: avoid;
+}
+blockquote.callout-warning { border-right-color: var(--warn-border); background: var(--warn-bg); }
+blockquote.callout-tip { border-right-color: var(--tip-border); background: var(--tip-bg); }
+blockquote.callout-important { border-right-color: var(--imp-border); background: var(--imp-bg); }
+
+details {
+  margin: 1rem 0;
+  padding: 0.8rem 1.1rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  break-inside: avoid;
+}
+summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.toc-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.9rem 1.25rem;
+  margin-bottom: 1.5rem;
+  break-inside: avoid;
+}
+.toc-box h3 { margin: 0 0 0.5rem 0; font-size: 1.05rem; }
+.toc-box ul {
+  margin: 0;
+  padding-right: 1.2rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem 1.5rem;
+  list-style-type: disc;
+}
+.toc-box ul ul { display: none; }
+.toc-box li { margin: 0.15rem 0; font-size: 0.92rem; }
+
+.mermaid-box {
+  direction: ltr;
+  text-align: center;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+  margin: 1.2rem 0;
+  break-inside: avoid;
+}
+.mermaid-fallback {
+  direction: ltr;
+  text-align: left;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+.card {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.1rem 1.25rem;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.card:hover { transform: translateY(-2px); border-color: var(--primary); }
+.card-title { font-weight: 800; color: var(--primary); font-size: 1.05rem; margin-bottom: 0.3rem; }
+.card-meta { font-size: 0.85rem; color: var(--muted); }
+
+@media print {
+  @page { size: A4; margin: 16mm 14mm; }
+  body { background: #fff !important; color: #000 !important; font-size: 10.5pt; line-height: 1.95; }
+  p { margin: 0.75rem 0; }
+  li { margin: 0.45rem 0; line-height: 1.9; }
+  code { font-size: 0.82em; padding: 0.04rem 0.32rem; margin: 0 0.14rem; }
+  .topbar, .theme-btn { display: none !important; }
+  .container { max-width: 100%; margin: 0; padding: 0; border: none; box-shadow: none; }
+  pre, .codehilite {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    padding: 0.75rem 0.95rem !important;
+    margin: 1rem 0 !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+  .mermaid-box { break-inside: avoid; padding: 0.6rem; }
+  .mermaid-box svg { max-width: 100% !important; max-height: 220mm !important; height: auto !important; }
+  .codehilite .k, .codehilite .kd, .codehilite .kn, .codehilite .kr { color: #6d28d9 !important; }
+  .codehilite .s, .codehilite .s1, .codehilite .s2 { color: #15803d !important; }
+  .codehilite .c, .codehilite .c1, .codehilite .cm { color: #64748b !important; }
+  .codehilite .nf, .codehilite .nb { color: #0369a1 !important; }
+  .codehilite .mi, .codehilite .mf, .codehilite .m { color: #b45309 !important; }
+  details { border: 1px solid #cbd5e1; break-inside: auto !important; }
+  details[open] > summary { margin-bottom: 0.4rem; }
+}
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="topbar-nav">
+      <a href="00-index.html">🏠 الرئيسية</a>
+      <a href="practice.html">🧪 التدريبات (Practice)</a><a href="resources.html">📚 المصادر (Resources)</a>
+    </nav>
+    <button id="themeToggle" class="theme-btn" type="button">🌓 تبديل المظهر</button>
+  </header>
+  <main class="container">
+    <div class="toc-box"><h3>فهرس المحتويات (Table of Contents)</h3><div class="toc">
+<ul>
+<li><a dir="ltr" href="#1-slide-recap" style="display:inline-block;">1. Slide Recap</a></li>
+<li><a dir="ltr" href="#2-from-zero" style="display:inline-block;">2. From Zero</a></li>
+<li><a dir="ltr" href="#3-deep-dive" style="display:inline-block;">3. Deep Dive</a></li>
+<li><a dir="ltr" href="#4-beyond-the-slides" style="display:inline-block;">4. Beyond the Slides</a></li>
+<li><a dir="ltr" href="#5-comparisons" style="display:inline-block;">5. Comparisons</a></li>
+<li><a dir="ltr" href="#6-definitions" style="display:inline-block;">6. Definitions</a></li>
+<li><a dir="ltr" href="#7-real-world-usage" style="display:inline-block;">7. Real-World Usage</a></li>
+<li><a dir="ltr" href="#8-common-mistakes" style="display:inline-block;">8. Common Mistakes</a></li>
+<li><a dir="ltr" href="#9-best-practices" style="display:inline-block;">9. Best Practices</a></li>
+<li><a dir="ltr" href="#10-senior-insights" style="display:inline-block;">10. Senior Insights</a></li>
+<li><a dir="ltr" href="#11-interview-questions" style="display:inline-block;">11. Interview Questions</a></li>
+<li><a dir="ltr" href="#12-cheat-sheet" style="display:inline-block;">12. Cheat Sheet</a></li>
+</ul>
+</div>
+</div>
+    <h1 id="unit-01-recovery-models-transaction-log-truncation-rporto"><bdi dir="ltr">Unit 01: Recovery Models</bdi>, <bdi dir="ltr">Transaction Log Truncation</bdi> &amp; <bdi dir="ltr">RPO/RTO</bdi> (نماذج الاسترداد وإدارة سجل المعاملات)</h1>
+<blockquote>
+<p><strong>Official Source Basis:</strong> Microsoft Learn — <em>Recovery Models (SQL Server)</em> &amp; <em>Back up and Restore of SQL Server Databases</em><br/>
+<strong>Target Engine:</strong> Microsoft SQL Server (2016+ / 2019 / 2022 / 2025)</p>
+</blockquote>
+<hr/>
+<h2 dir="ltr" id="1-slide-recap" style="text-align: right;">1. Slide Recap</h2>
+<p>هذه الوحدة مبنية مباشرة على التوثيق الرسمي لـ <strong>Microsoft Learn</strong> لأساسيات الـ <bdi dir="ltr">Backup</bdi> &amp; <bdi dir="ltr">Restore</bdi> في <bdi dir="ltr">SQL Server:</bdi></p>
+<ul>
+<li><strong>ما هو الـ <bdi dir="ltr">Recovery Model</bdi>؟</strong> هو خاصية على مستوى قاعدة البيانات (<code dir="ltr">Database Property</code>) تتحكم في ثلاث أشياء جوهرية:</li>
+<li>كيف يتم تسجيل العمليات داخل الـ <strong>Transaction Log (<code dir="ltr">.ldf</code>)</strong>.</li>
+<li>هل يتطلب الـ <bdi dir="ltr">Transaction Log</bdi> أخذ نسخ احتياطية (<code dir="ltr">Log Backups</code>) ليتم تفريغه وإعادة استخدام مساحته (<strong>Log Truncation</strong>) أم لا؟</li>
+<li>ما هي أنواع عمليات الاسترداد (<strong>Restore Operations</strong>) المتاحة لك عند حدوث كارثة، وهل يمكنك الاسترداد لثانية محددة (<strong>Point-in-Time Recovery</strong>).</li>
+<li><strong>نماذج الاسترداد الثلاثة الرسمية في <bdi dir="ltr">SQL Server:</bdi></strong></li>
+<li><strong><code dir="ltr">SIMPLE</code> Recovery Model:</strong> لا يسمح بأخذ <code dir="ltr">BACKUP LOG</code>؛ يقوم <bdi dir="ltr">SQL Server</bdi> بتفريغ الـ <bdi dir="ltr">Transaction Log</bdi> تلقائياً بعد كل <code dir="ltr">CHECKPOINT</code> لإعادة استخدام المساحة. الاسترداد محدود بآخر <code dir="ltr">Full</code> أو <code dir="ltr">Differential</code> <bdi dir="ltr">Backup</bdi> فقط (أي تغييرات بعدهما تضيع عند الكارثة).</li>
+<li><strong><code dir="ltr">FULL</code> Recovery Model:</strong> يسجل <strong>كل</strong> عملية بالكامل (<strong>Fully Logged</strong>) ويحفظ سجلات الـ <bdi dir="ltr">Log</bdi> ولا يفرّغها أبداً حتى تأخذ <strong><code dir="ltr">BACKUP LOG</code></strong>. يدعم الاسترداد لأي ثانية محددة (<strong>Point-in-Time Recovery / <code dir="ltr">STOPAT</code></strong>) ويدعم <bdi dir="ltr">Page-Level Restore</bdi> و <bdi dir="ltr">Tail-Log Backup</bdi> (خسارة بيانات شبه معدومة = <code dir="ltr">RPO ≈ 0</code>).</li>
+<li><strong><code dir="ltr">BULK_LOGGED</code> Recovery Model:</strong> نموذج مساعد مؤقت لـ <code dir="ltr">FULL</code> يقوم بتسجيل العمليات الضخمة (<strong>Bulk Operations</strong> مثل <code dir="ltr">BULK INSERT</code>, <code dir="ltr">SELECT INTO</code>, <code dir="ltr">CREATE INDEX</code>) بشكل مختصر (<strong>Minimally Logged</strong>) لتقليل حجم الـ <bdi dir="ltr">Log</bdi> وتسريع الأداء، لكنه يمنع <strong>Point-in-Time Recovery</strong> داخل ملف <bdi dir="ltr">Log</bdi> يحتوي على عملية <bdi dir="ltr">Bulk</bdi>!</li>
+<li><strong>معيارا الـ <bdi dir="ltr">Business Continuity</bdi> (<bdi dir="ltr">SLA</bdi>):</strong></li>
+<li><strong><code dir="ltr">RPO</code> (Recovery Point Objective):</strong> أقصى كمية بيانات (مقاسة بالزمن) تتحمل الشركة خسارتها عند الكارثة (مثلاً: <code dir="ltr">RPO = 15 minutes</code> يعني لازم تاخد <code dir="ltr">BACKUP LOG</code> كل 15 دقيقة على الأقل!).</li>
+<li><strong><code dir="ltr">RTO</code> (Recovery Time Objective):</strong> أقصى مدة زمنية تتحملها الشركة لعودة النظام للعمل بعد الانهيار (مثلاً: <code dir="ltr">RTO = 30 minutes</code> يعني لازم تقدر تعمل <code dir="ltr">RESTORE</code> كامل وتشغّل السيستم في أقل من 30 دقيقة!).</li>
+</ul>
+<blockquote class="callout-warning">
+<p>⚠️ تنبيه:
+<strong><bdi dir="ltr">Common Misconceptions Corrected</bdi> (تصحيحات حرجة من وثائق <bdi dir="ltr">Microsoft Learn</bdi>):</strong>
+1. <strong>خرافة "نموذج <code dir="ltr">FULL</code> يعني إني في أمان تلقائياً":</strong> خطأ كارثي! إذا ضبطت قاعدة البيانات على <code dir="ltr">FULL</code> <strong>ولم تأخذ أي <code dir="ltr">Full Backup</code> أولي</strong>، فقاعدة البيانات تعمل فعلياً في وضع يسمى <strong>Pseudo-Simple Mode</strong> ولا تبدأ سلسلة الـ <bdi dir="ltr">Log Chain</bdi>! وإذا أخذت <code dir="ltr">Full Backup</code> ثم <strong>نسيت جدولة <code dir="ltr">BACKUP LOG</code></strong>، سيكبر ملف <code dir="ltr">.ldf</code> بلا توقف حتى يمتلئ القرص الصلب بالكامل ويتوقف السيرفر (<code dir="ltr">Error 9002: The transaction log for database is full</code>)!
+2. <strong>خرافة "الـ <bdi dir="ltr">Log Truncation</bdi> يصغر حجم ملف <code dir="ltr">.ldf</code> على الديسك":</strong> خطأ! الـ <strong>Truncation</strong> لا يصغر حجم الملف الفيزيائي على الويندوز؛ هو فقط يضع علامة <strong><bdi dir="ltr">Reusable</bdi> (قابل لإعادة الاستخدام)</strong> على الـ <bdi dir="ltr">Virtual Log Files</bdi> (<bdi dir="ltr">VLFs</bdi>) القديمة داخل الملف حتى يكتب <bdi dir="ltr">SQL Server</bdi> فوقها بدلاً من توسيع الملف!</p>
+</blockquote>
+<hr/>
+<h2 dir="ltr" id="2-from-zero" style="text-align: right;">2. From Zero</h2>
+<p>تخيل إنك مدير <strong>فرع بنك</strong> وعندك كاميرا مراقبة بتسجل كل عملية بتحصل في الخزنة على شريط تسجيل (<code dir="ltr">Transaction Log .ldf</code>):</p>
+<ul>
+<li>في نظام <strong><code dir="ltr">SIMPLE</code></strong>: الشريط بيسجل اللي بيحصل دلوقتي بس، وكل 5 دقايق (<code dir="ltr">CHECKPOINT</code>) بيمسح القديم أوتوماتيك ويسجل فوقه. لو حصل حريق الساعة 4 العصر وآخر جرد كامل (<code dir="ltr">Full Backup</code>) كان الساعة 12 بالليل، كل اللي حصل من 12 بالليل لـ 4 العصر ضاع! لكنك مش شايل هم إن الشريط يتملي.</li>
+<li>في نظام <strong><code dir="ltr">FULL</code></strong>: ممنوع مسح أي ثانية من الشريط غير لما موظف الأرشيف ييجي ياخد نسخة من الشريط ويحطها في خزنة تانية (<code dir="ltr">BACKUP LOG</code>). لو حصل خطأ الساعة 3:14:22 العصر (واحد مسح جدول بالغلط!)، تقدر ترجع بالشريط لحد الساعة <strong>3:14:21</strong> بالضبط وتنقذ كل حاجة! لكن لو موظف الأرشيف ما جاش (<code dir="ltr">نسيت تاخد Log Backup</code>)، الشريط هيفضل يكبر لحد ما يملى الأوضة كلها (<code dir="ltr">Disk Full</code>) والبنك يقف!</li>
+<li>في نظام <strong><code dir="ltr">BULK_LOGGED</code></strong>: لما تيجي شاحنة فلوس ضخمة مرة واحدة في الشهر (<code dir="ltr">Bulk Load</code>)، بدل ما تسجل كل ورقة جنيه لوحدها على الشريط، بتكتب سطر واحد "دخلت شاحنة فيها 10 مليون جنيه في الصفحات الفلانية" عشان تخلص بسرعة، وبعدين ترجع تاني لـ <code dir="ltr">FULL</code>.</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="3-deep-dive" style="text-align: right;">3. Deep Dive</h2>
+<h3 dir="ltr" id="31-how-the-transaction-log-works-internally-vlfs-active-log-and-truncation" style="text-align: right;">3.1 How the Transaction Log Works Internally (VLFs, Active Log, and Truncation)</h3>
+<p>داخلياً، ملف الـ <bdi dir="ltr">Transaction Log</bdi> (<code dir="ltr">.ldf</code>) ليس قطعة واحدة؛ <bdi dir="ltr">SQL Server</bdi> يقسّمه منطقياً إلى وحدات تسمى <strong>Virtual Log Files (VLFs)</strong> ويعمل بطريقة دائرية (<strong>Circular Buffer</strong>):</p>
+<div class="mermaid-box"><div class="mermaid">flowchart LR
+    V1["VLF 1 (Reusable / Truncated)"] --&gt; V2["VLF 2 (Active Log - Uncommitted)"]
+    V2 --&gt; V3["VLF 3 (Active Log - Waiting Log Backup)"]
+    V3 --&gt; V4["VLF 4 (Empty / Free)"]
+    V4 -.-&gt;|Wraps Around| V1</div></div>
+<p>عندما يصل <bdi dir="ltr">SQL Server</bdi> لآخر <bdi dir="ltr">VLF</bdi>، يحاول الالتفاف والكتابة في <code dir="ltr">VLF 1</code>. إذا كان <code dir="ltr">VLF 1</code> حالته <strong>Reusable</strong> (تم عمل <code dir="ltr">TRUNCATE</code> له)، يكتب فوقه ولا يكبر الملف! أما إذا كان <strong>Active</strong> (لأن هناك <bdi dir="ltr">Transaction</bdi> قديمة مفتوحة لم تغلق، أو لأنك في <code dir="ltr">FULL</code> ولم تأخذ <code dir="ltr">BACKUP LOG</code>!)، يضطر <bdi dir="ltr">SQL Server</bdi> لعمل <strong>Auto-Growth</strong> وتكبير ملف <code dir="ltr">.ldf</code> حتى ينفد القرص الصلب!</p>
+<h3 dir="ltr" id="32-inspecting-changing-recovery-models-verified-t-sql-on-sql-server-2025" style="text-align: right;">3.2 Inspecting &amp; Changing Recovery Models (Verified T-SQL on SQL Server 2025)</h3>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- 1) فحص الـ Recovery Model وسبب عدم تفريغ الـ Log لكل قاعدة بيانات</span>
+<span class="k">SELECT</span>
+<span class="w">    </span><span class="n">name</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">DatabaseName</span><span class="p">,</span>
+<span class="w">    </span><span class="n">recovery_model_desc</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">RecoveryModel</span><span class="p">,</span>
+<span class="w">    </span><span class="n">log_reuse_wait_desc</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">LogReuseWaitReason</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">sys</span><span class="p">.</span><span class="n">databases</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="n">database_id</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">4</span>
+<span class="k">ORDER</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">name</span><span class="p">;</span>
+
+<span class="c1">-- 2) فحص نسبة امتلاء الـ Transaction Log لكل قاعدة بيانات</span>
+<span class="n">DBCC</span><span class="w"> </span><span class="n">SQLPERF</span><span class="p">(</span><span class="n">LOGSPACE</span><span class="p">);</span>
+
+<span class="c1">-- 3) فحص عدد الـ VLFs في قاعدة البيانات الحالية (SQL Server 2016 SP2+)</span>
+<span class="k">SELECT</span>
+<span class="w">    </span><span class="k">COUNT</span><span class="p">(</span><span class="o">*</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">TotalVLFs</span><span class="p">,</span>
+<span class="w">    </span><span class="k">SUM</span><span class="p">(</span><span class="k">CASE</span><span class="w"> </span><span class="k">WHEN</span><span class="w"> </span><span class="n">vlf_active</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="k">THEN</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="k">ELSE</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="k">END</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">ActiveVLFs</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">sys</span><span class="p">.</span><span class="n">dm_db_log_info</span><span class="p">(</span><span class="n">DB_ID</span><span class="p">());</span>
+
+<span class="c1">-- 4) تغيير الـ Recovery Model إلى FULL (معيار قواعد بيانات الإنتاج الحرجة)</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span>
+<span class="k">SET</span><span class="w"> </span><span class="n">RECOVERY</span><span class="w"> </span><span class="k">FULL</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 5) التبديل المؤقت لـ BULK_LOGGED قبل عملية Bulk ضخمة ثم العودة لـ FULL</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span><span class="w"> </span><span class="k">SET</span><span class="w"> </span><span class="n">RECOVERY</span><span class="w"> </span><span class="n">BULK_LOGGED</span><span class="p">;</span>
+<span class="c1">-- (تنفيذ BULK INSERT أو Index Rebuild هنا)</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span><span class="w"> </span><span class="k">SET</span><span class="w"> </span><span class="n">RECOVERY</span><span class="w"> </span><span class="k">FULL</span><span class="p">;</span>
+<span class="k">GO</span>
+</code></pre></div>
+<h3 dir="ltr" id="33-the-log_reuse_wait_desc-diagnostic-column-every-dbas-best-friend" style="text-align: right;">3.3 The <code dir="ltr">log_reuse_wait_desc</code> Diagnostic Column (Every DBA's Best Friend)</h3>
+<p>لو لقيت ملف <code dir="ltr">.ldf</code> بيكبر ومش راضي يفضى، العمود <code dir="ltr">log_reuse_wait_desc</code> في <code dir="ltr">sys.databases</code> بيقولك السبب بالظبط:</p>
+<ul>
+<li><strong><code dir="ltr">NOTHING</code>:</strong> الـ <bdi dir="ltr">Log</bdi> جاهز لإعادة الاستخدام.</li>
+<li><strong><code dir="ltr">LOG_BACKUP</code>:</strong> إنت على <code dir="ltr">FULL</code> ومحتاج تاخد <code dir="ltr">BACKUP LOG</code> فوراً!</li>
+<li><strong><code dir="ltr">ACTIVE_TRANSACTION</code>:</strong> فيه <bdi dir="ltr">Transaction</bdi> مفتوحة بقالها ساعات (ممكن <code dir="ltr">BEGIN TRAN</code> منسية!) مانعة الـ <bdi dir="ltr">Truncation</bdi>!</li>
+<li><strong><code dir="ltr">AVAILABILITY_REPLICA</code>:</strong> في <bdi dir="ltr">Always On AG</bdi>، الـ <bdi dir="ltr">Secondary Replica</bdi> متأخر ومش قادر يستلم الـ <bdi dir="ltr">Log.</bdi></li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="4-beyond-the-slides" style="text-align: right;">4. Beyond the Slides</h2>
+<ol>
+<li>
+<p><strong>خطر التحويل من <code dir="ltr">FULL</code> إلى <code dir="ltr">SIMPLE</code> (كسر الـ <bdi dir="ltr">Log Chain</bdi>):</strong>
+   إذا حولت قاعدة بيانات إنتاج من <code dir="ltr">FULL</code> إلى <code dir="ltr">SIMPLE</code> (ولو لمدة 10 ثوانٍ فقط لحل مشكلة امتلاء الـ <bdi dir="ltr">Log</bdi>!) ثم أرجعتها إلى <code dir="ltr">FULL</code>، <strong>فقد انكسرت سلسلة الـ <bdi dir="ltr">Log Chain</bdi> تماماً!</strong> لن تتمكن من أخذ أي <code dir="ltr">BACKUP LOG</code> جديد أو استردادها بنقطة زمنية إلا بعد أخذ <strong><code dir="ltr">Full Database Backup</code> جديد</strong> فوراً لبدء سلسلة جديدة!</p>
+</li>
+<li>
+<p><strong>توارث الـ <bdi dir="ltr">Recovery Model</bdi> من قاعدة بيانات <code dir="ltr">model</code>:</strong>
+   أي قاعدة بيانات جديدة تنشئها بـ <code dir="ltr">CREATE DATABASE</code> ترث نفس الـ <bdi dir="ltr">Recovery Model</bdi> المضبوط على قاعدة بيانات النظام <code dir="ltr">model</code> (والافتراضي في <bdi dir="ltr">SQL Server</bdi> هو <code dir="ltr">FULL</code>!). لذلك لو أنشأت قاعدة <bdi dir="ltr">Dev/Test</bdi> جديدة دون الانتباه، ستكون <code dir="ltr">FULL</code> افتراضياً وقد تملأ الهارد إذا لم تحولها إلى <code dir="ltr">SIMPLE</code> أو تأخذ لها <bdi dir="ltr">Log Backups.</bdi></p>
+</li>
+<li>
+<p><strong>متى تكون العمليات <bdi dir="ltr">Minimally Logged</bdi> في <code dir="ltr">BULK_LOGGED</code>؟</strong>
+   تشمل: <code dir="ltr">BULK INSERT</code> / <code dir="ltr">bcp</code>، <code dir="ltr">SELECT INTO</code>، <code dir="ltr">CREATE INDEX</code> / <code dir="ltr">ALTER INDEX REBUILD</code>، و <code dir="ltr">INSERT INTO Target WITH (TABLOCK)</code> على <bdi dir="ltr">Heap</bdi> أو <bdi dir="ltr">B-Tree</bdi> فارغ. <strong>ملاحظة مهمة:</strong> عند أخذ <code dir="ltr">BACKUP LOG</code> بعد عملية <bdi dir="ltr">Bulk-Logged</bdi>، يضم <bdi dir="ltr">SQL Server</bdi> الصفحات (<bdi dir="ltr">Data Extents</bdi>) المعدّلة بالكامل داخل ملف الـ <bdi dir="ltr">Log Backup</bdi> — لذلك حجم الـ <bdi dir="ltr">Log Backup</bdi> قد يكون كبيراً رغم أن الـ <code dir="ltr">.ldf</code> نفسه لم يكبر!</p>
+</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="5-comparisons" style="text-align: right;">5. Comparisons</h2>
+<h3 dir="ltr" id="51-simple-vs-full-vs-bulk_logged-recovery-models" style="text-align: right;">5.1 <code dir="ltr">SIMPLE</code> vs <code dir="ltr">FULL</code> vs <code dir="ltr">BULK_LOGGED</code> Recovery Models</h3>
+<table>
+<thead>
+<tr>
+<th>المعيار</th>
+<th><code dir="ltr">SIMPLE</code></th>
+<th><code dir="ltr">FULL</code></th>
+<th><code dir="ltr">BULK_LOGGED</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Transaction Log Backups</strong></td>
+<td><strong>غير مسموح</strong></td>
+<td><strong>إلزامي</strong> (وإلا سيمتلئ <code dir="ltr">.ldf</code>!)</td>
+<td><strong>إلزامي</strong></td>
+</tr>
+<tr>
+<td><strong>Point-in-Time Recovery (<code dir="ltr">STOPAT</code>)</strong></td>
+<td><strong>لا</strong></td>
+<td><strong>نعم (لأقرب ثانية!)</strong></td>
+<td><strong>لا</strong> إذا احتوى الـ <bdi dir="ltr">Log</bdi> على <bdi dir="ltr">Bulk Op</bdi></td>
+</tr>
+<tr>
+<td><strong>خطر فقدان البيانات (<bdi dir="ltr">Work-Loss Exposure</bdi>)</strong></td>
+<td>كل التغييرات منذ آخر <bdi dir="ltr">Full</bdi> أو <bdi dir="ltr">Diff Backup</bdi></td>
+<td><strong>صفر تقريباً</strong> (مع <bdi dir="ltr">Tail-Log Backup</bdi>)</td>
+<td>مرتفع إذا تلف ملف البيانات بعد <bdi dir="ltr">Bulk Op</bdi></td>
+</tr>
+<tr>
+<td><strong>حجم الـ <bdi dir="ltr">Transaction Log</bdi></strong></td>
+<td>صغير جداً (يتفرغ عند <code dir="ltr">CHECKPOINT</code>)</td>
+<td>الأكبر (يحتاج جدولة <code dir="ltr">BACKUP LOG</code>)</td>
+<td>أصغر أثناء عمليات الـ <bdi dir="ltr">Bulk</bdi> فقط</td>
+</tr>
+<tr>
+<td><strong>Page-Level Restore &amp; Always On AG</strong></td>
+<td><strong>لا يدعم</strong></td>
+<td><strong>يدعم بالكامل</strong></td>
+<td>محدود (<bdi dir="ltr">Always On</bdi> يشترط <code dir="ltr">FULL</code>)</td>
+</tr>
+<tr>
+<td><strong>أفضل استخدام</strong></td>
+<td><bdi dir="ltr">Dev / Test / Data Warehouses</bdi> قابلة لإعادة البناء</td>
+<td><strong>أنظمة الإنتاج (<bdi dir="ltr">OLTP /</bdi> المالية / <bdi dir="ltr">E-Commerce</bdi>)</strong></td>
+<td>نافذة صيانة مؤقتة لتحميل بيانات ضخمة ثم العودة لـ <code dir="ltr">FULL</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Decision Rule:</strong> اختر <strong><code dir="ltr">FULL</code></strong> لأي قاعدة بيانات إنتاج لا يمكنك تحمل خسارة بيانات ساعات فيها؛ اختر <strong><code dir="ltr">SIMPLE</code></strong> لبيئات التطوير أو قواعد البيانات التي يُعاد بناؤها ليلياً من مصدر خارجي؛ ولا تستخدم <strong><code dir="ltr">BULK_LOGGED</code></strong> إلا مؤقتاً أثناء عمليات <bdi dir="ltr">Bulk Load</bdi> ثم أرجعها فوراً إلى <strong><code dir="ltr">FULL</code></strong> وخذ <code dir="ltr">BACKUP LOG</code> بعدها.</p>
+<hr/>
+<h2 dir="ltr" id="6-definitions" style="text-align: right;">6. Definitions</h2>
+<ul>
+<li><strong>Recovery Model:</strong> إعداد على مستوى قاعدة البيانات (<code dir="ltr">SIMPLE</code>, <code dir="ltr">FULL</code>, <code dir="ltr">BULK_LOGGED</code>) يحدد آلية كتابة وتفريغ سجل المعاملات وإمكانيات الاسترداد.</li>
+<li><strong>RPO (Recovery Point Objective):</strong> أقصى فجوة زمنية مسموح بخسارة بياناتها عند حدوث كارثة (تحدد تردد الـ <code dir="ltr">BACKUP LOG</code>).</li>
+<li><strong>RTO (Recovery Time Objective):</strong> أقصى زمن مسموح به لاستعادة قاعدة البيانات وعودتها للعمل <bdi dir="ltr">Online</bdi> بعد الكارثة.</li>
+<li><strong>Log Truncation:</strong> عملية منطقية تحوّل الـ <bdi dir="ltr">VLFs</bdi> غير النشطة داخل <code dir="ltr">.ldf</code> إلى حالة قابلة لإعادة الاستخدام دون تقليل الحجم الفيزيائي للملف.</li>
+<li><strong>Virtual Log File (VLF):</strong> وحدة التقسيم الداخلية لملف <code dir="ltr">.ldf</code>؛ زيادتها المفرطة (آلاف الـ <bdi dir="ltr">VLFs</bdi> بسبب <bdi dir="ltr">Auto-Growth</bdi> صغير) تبطّئ عمليات الـ <bdi dir="ltr">Recovery</bdi> والـ <bdi dir="ltr">Backup.</bdi></li>
+<li><strong>Log Chain:</strong> سلسلة متصلة غير منقطعة من الـ <bdi dir="ltr">Transaction Log Backups</bdi> تبدأ من <code dir="ltr">Full Backup</code> وتُربط بأرقام <strong>LSN (Log Sequence Numbers)</strong>.</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="7-real-world-usage" style="text-align: right;">7. Real-World Usage</h2>
+<p>في شركات الإنتاج الكبرى (مثل البنوك ومنصات التجارة الإلكترونية)، يتم تحديد استراتيجية الـ <bdi dir="ltr">Recovery Model</bdi> والـ <bdi dir="ltr">Backup</bdi> مباشرة من وثيقة الـ <strong>SLA</strong>:</p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- مثال عملي: إعداد قاعدة بيانات إنتاج بمواصفات SLA (RPO = 15m, RTO = 30m)</span>
+<span class="c1">-- 1) تأكد من تفعيل FULL Recovery Model وتفعيل CHECKSUM لكشف تلف الصفحات مبكراً</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span><span class="w"> </span><span class="k">SET</span><span class="w"> </span><span class="n">RECOVERY</span><span class="w"> </span><span class="k">FULL</span><span class="p">;</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span><span class="w"> </span><span class="k">SET</span><span class="w"> </span><span class="n">PAGE_VERIFY</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 2) مراقبة يومية آلية (Alerting Query) لاكتشاف أي قاعدة FULL لم يؤخذ لها Log Backup</span>
+<span class="k">SELECT</span>
+<span class="w">    </span><span class="n">d</span><span class="p">.</span><span class="n">name</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">DatabaseName</span><span class="p">,</span>
+<span class="w">    </span><span class="n">d</span><span class="p">.</span><span class="n">recovery_model_desc</span><span class="p">,</span>
+<span class="w">    </span><span class="n">d</span><span class="p">.</span><span class="n">log_reuse_wait_desc</span><span class="p">,</span>
+<span class="w">    </span><span class="k">MAX</span><span class="p">(</span><span class="n">b</span><span class="p">.</span><span class="n">backup_finish_date</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">LastLogBackupTime</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">sys</span><span class="p">.</span><span class="n">databases</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">d</span>
+<span class="k">LEFT</span><span class="w"> </span><span class="k">JOIN</span><span class="w"> </span><span class="n">msdb</span><span class="p">.</span><span class="n">dbo</span><span class="p">.</span><span class="n">backupset</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">b</span>
+<span class="w">    </span><span class="k">ON</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="n">database_name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">name</span><span class="w"> </span><span class="k">AND</span><span class="w"> </span><span class="n">b</span><span class="p">.</span><span class="k">type</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'L'</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">recovery_model_desc</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'FULL'</span><span class="w"> </span><span class="k">AND</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">database_id</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">4</span>
+<span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">recovery_model_desc</span><span class="p">,</span><span class="w"> </span><span class="n">d</span><span class="p">.</span><span class="n">log_reuse_wait_desc</span><span class="p">;</span>
+</code></pre></div>
+<hr/>
+<h2 dir="ltr" id="8-common-mistakes" style="text-align: right;">8. Common Mistakes</h2>
+<h3 id="mistake-1-simple-dbcc-shrinkfile-ldf"><bdi dir="ltr">Mistake 1:</bdi> تحويل قاعدة الإنتاج إلى <code dir="ltr">SIMPLE</code> ثم عمل <code dir="ltr">DBCC SHRINKFILE</code> كلما امتلأ الـ <code dir="ltr">.ldf</code>!</h3>
+<p><strong><bdi dir="ltr">BAD</bdi> (يدمر سلسلة الـ <bdi dir="ltr">Log Chain</bdi> ويلغي قدرتك على <bdi dir="ltr">Point-in-Time Recovery</bdi> ويعمل <bdi dir="ltr">VLF Fragmentation</bdi>!):</strong></p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- كارثة إنتاجية شائعة جداً عند الـ Juniors!</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">ProductionDB</span><span class="w"> </span><span class="k">SET</span><span class="w"> </span><span class="n">RECOVERY</span><span class="w"> </span><span class="k">SIMPLE</span><span class="p">;</span>
+<span class="n">DBCC</span><span class="w"> </span><span class="n">SHRINKFILE</span><span class="w"> </span><span class="p">(</span><span class="n">ProductionDB_Log</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">);</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">ProductionDB</span><span class="w"> </span><span class="k">SET</span><span class="w"> </span><span class="n">RECOVERY</span><span class="w"> </span><span class="k">FULL</span><span class="p">;</span>
+</code></pre></div>
+<p><strong><bdi dir="ltr">GOOD</bdi> (الصح — خذ <code dir="ltr">BACKUP LOG</code> بجدول زمني منتظم كل 5–15 دقيقة، وإذا لم يفرغ افحص <code dir="ltr">log_reuse_wait_desc</code>!):</strong></p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- 1) افحص سبب عدم تفريغ الـ Log أولاً</span>
+<span class="k">SELECT</span><span class="w"> </span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="n">log_reuse_wait_desc</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">sys</span><span class="p">.</span><span class="n">databases</span><span class="w"> </span><span class="k">WHERE</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'ProductionDB'</span><span class="p">;</span>
+
+<span class="c1">-- 2) خذ Log Backup لتفريغ الـ VLFs بأمان مع الحفاظ على الـ Log Chain</span>
+<span class="n">BACKUP</span><span class="w"> </span><span class="n">LOG</span><span class="w"> </span><span class="n">ProductionDB</span>
+<span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Backups\ProductionDB_Log.trn'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="p">,</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="mistake-2-full-full-backup"><bdi dir="ltr">Mistake 2:</bdi> ترك قواعد البيانات في <code dir="ltr">FULL</code> بدون أي <code dir="ltr">Full Backup</code> أولي</h3>
+<p><strong>BAD:</strong> إنشاء قاعدة جديدة (ترث <code dir="ltr">FULL</code> من <code dir="ltr">model</code>) ثم محاولة أخذ <code dir="ltr">BACKUP LOG</code> مباشرة -&gt; يفشل بـ <code dir="ltr">Msg 4214: BACKUP LOG cannot be performed because there is no current database backup</code>.<br/>
+<strong>GOOD:</strong> خذ <code dir="ltr">BACKUP DATABASE</code> (<bdi dir="ltr">Full</bdi>) أولاً لتفعيل الـ <code dir="ltr">FULL</code> <bdi dir="ltr">Recovery Model</bdi> فعلياً وبدء الـ <bdi dir="ltr">Log Chain</bdi>، ثم جدول الـ <code dir="ltr">BACKUP LOG</code>.</p>
+<hr/>
+<h2 dir="ltr" id="9-best-practices" style="text-align: right;">9. Best Practices</h2>
+<ol>
+<li><strong>حدد <code dir="ltr">RPO</code> و <code dir="ltr">RTO</code> كتابةً مع الـ <bdi dir="ltr">Business</bdi></strong> قبل اختيار الـ <bdi dir="ltr">Recovery Model</bdi> وجدول النسخ الاحتياطي.</li>
+<li><strong>فعّل <code dir="ltr">PAGE_VERIFY CHECKSUM</code></strong> على كل قواعد البيانات (الافتراضي منذ <bdi dir="ltr">SQL Server 2005</bdi>) لاكتشاف تلف الهاردوير قبل أن يُنسخ داخل الـ <bdi dir="ltr">Backup.</bdi></li>
+<li><strong>اضبط حجم مبدئي مناسب لملف <code dir="ltr">.ldf</code> مع <bdi dir="ltr">Auto-Growth</bdi> ثابت (مثلاً <code dir="ltr">256 MB</code> أو <code dir="ltr">512 MB</code>)</strong> وتجنب النمو بالنسبة المئوية (<code dir="ltr">10%</code>) لمنع تراكم آلاف الـ <bdi dir="ltr">VLFs.</bdi></li>
+<li><strong>لا تقم بعمل <code dir="ltr">SHRINKFILE</code> للـ <bdi dir="ltr">Log</bdi> بشكل دوري</strong>؛ لأن <bdi dir="ltr">SQL Server</bdi> سيكبره مجدداً مع أول حركة كتابة مما يسبب توقفات أداء (<bdi dir="ltr">File Initialization Pause</bdi> — ملفات <code dir="ltr">.ldf</code> لا تستفيد من <bdi dir="ltr">Instant File Initialization</bdi>!).</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="10-senior-insights" style="text-align: right;">10. Senior Insights</h2>
+<ul>
+<li>
+<p><strong>لماذا لا يستفيد ملف الـ <bdi dir="ltr">Transaction Log</bdi> (<code dir="ltr">.ldf</code>) من <bdi dir="ltr">Instant File Initialization</bdi> (<bdi dir="ltr">IFI</bdi>)؟</strong>
+  على عكس ملفات البيانات (<code dir="ltr">.mdf</code>/<code dir="ltr">.ndf</code>) التي يمكن لـ <bdi dir="ltr">SQL Server</bdi> توسيعها لحظياً عبر <bdi dir="ltr">IFI</bdi>، ملف الـ <bdi dir="ltr">Log</bdi> <strong>يجب أن يُصفّر بالكامل (<bdi dir="ltr">Zero-Initialized</bdi>)</strong> عند كل <bdi dir="ltr">Auto-Growth</bdi> لكي يستطيع محرك الـ <bdi dir="ltr">Recovery</bdi> تمييز نهاية السجل الفعلي عند الانهيار! لذلك كل <bdi dir="ltr">Auto-Growth</bdi> للـ <code dir="ltr">.ldf</code> يوقف كل معاملات الكتابة لحظياً حتى ينتهي التصفير!</p>
+</li>
+<li>
+<p><strong>حساب <bdi dir="ltr">RPO</bdi> عملياً:</strong> إذا كانت الشركة تشترط <code dir="ltr">RPO = 15 minutes</code>، فلا يكفي أخذ <bdi dir="ltr">Full Backup</bdi> يومي فقط؛ يجب جدولة <code dir="ltr">BACKUP LOG</code> كل 15 دقيقة ونسخ الملفات لخادم تخزين خارجي (<bdi dir="ltr">Off-site / Azure Blob Storage</bdi>) حتى لا تضيع النسخ مع السيرفر نفسه!</p>
+</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="11-interview-questions" style="text-align: right;">11. Interview Questions</h2>
+<h3 id="q1-junior-simple-full-recovery-model-sql-server"><bdi dir="ltr">Q1</bdi> (<bdi dir="ltr">Junior</bdi>): إيه الفرق بين <code dir="ltr">SIMPLE</code> و <code dir="ltr">FULL</code> <bdi dir="ltr">Recovery Model</bdi> في <bdi dir="ltr">SQL Server</bdi>؟</h3>
+<p><strong>Model Answer:</strong>
+في <strong><code dir="ltr">SIMPLE</code></strong>، يقوم <bdi dir="ltr">SQL Server</bdi> بتفريغ الـ <bdi dir="ltr">Transaction Log</bdi> تلقائياً بعد كل <code dir="ltr">CHECKPOINT</code> ولا يسمح بـ <code dir="ltr">BACKUP LOG</code>؛ وبالتالي لا يمكنك الاسترداد إلا لآخر <bdi dir="ltr">Full</bdi> أو <bdi dir="ltr">Differential Backup</bdi> فقط (لا يوجد <bdi dir="ltr">Point-in-Time Recovery</bdi>). أما في <strong><code dir="ltr">FULL</code></strong>، فيُحفظ كل شيء في الـ <bdi dir="ltr">Log</bdi> حتى تأخذ <code dir="ltr">BACKUP LOG</code> يدوياً أو بجدول زمني، مما يمنحك استرداداً دقيقاً لأي ثانية (<strong>Point-in-Time Recovery</strong>) وحماية كاملة ضد فقدان البيانات.</p>
+<ul>
+<li><strong>Follow-up:</strong> ماذا يحدث لو كانت القاعدة على <code dir="ltr">FULL</code> ونسيت تأخذ <code dir="ltr">BACKUP LOG</code>؟ (الإجابة: لن يحدث <bdi dir="ltr">Log Truncation</bdi> أبداً وسينمو ملف <code dir="ltr">.ldf</code> حتى يملأ القرص ويتوقف النظام بـ <bdi dir="ltr">Error</bdi> <code dir="ltr">9002</code>).</li>
+<li><strong>Red Flag Answer:</strong> "في <code dir="ltr">SIMPLE</code> <bdi dir="ltr">SQL Server</bdi> مش بيستخدم الـ <bdi dir="ltr">Transaction Log</bdi> أصلاً." (خطأ تماماً! <bdi dir="ltr">SQL Server</bdi> يستخدم الـ <bdi dir="ltr">Log</bdi> دائماً لكل <bdi dir="ltr">Transaction</bdi> لتحقيق <bdi dir="ltr">ACID</bdi>!).</li>
+</ul>
+<h3 id="q2-mid-bulk_logged-recovery-model"><bdi dir="ltr">Q2</bdi> (<bdi dir="ltr">Mid</bdi>): إمتى تستخدم <code dir="ltr">BULK_LOGGED</code> <bdi dir="ltr">Recovery Model</bdi>، وإيه المخاطرة اللي بتتحملها فيه؟</h3>
+<p><strong>Model Answer:</strong>
+نستخدم <strong><code dir="ltr">BULK_LOGGED</code></strong> مؤقتاً أثناء عمليات تحميل بيانات ضخمة (<code dir="ltr">BULK INSERT</code>, <code dir="ltr">SELECT INTO</code>, <code dir="ltr">Index Rebuild</code>) لتقليل حجم الكتابة في <code dir="ltr">.ldf</code> وتسريع العملية عبر <bdi dir="ltr">Minimal Logging</bdi>، ثم نعيدها فوراً لـ <code dir="ltr">FULL</code>. المخاطرة هي أن أي <code dir="ltr">BACKUP LOG</code> يحتوي على عملية <bdi dir="ltr">Bulk-Logged</bdi> <strong>لا يدعم <bdi dir="ltr">Point-in-Time Recovery</bdi> (<code dir="ltr">STOPAT</code>)</strong>، وإذا تلف ملف البيانات قبل أخذ <bdi dir="ltr">Log Backup</bdi> قد تضيع العملية بالكامل لأن الـ <bdi dir="ltr">Log</bdi> لا يحتوي على تفاصيل الصفوف بل يشير فقط للـ <bdi dir="ltr">Extents</bdi> في <code dir="ltr">.mdf</code>.</p>
+<ul>
+<li><strong>Follow-up:</strong> هل التبديل بين <code dir="ltr">FULL</code> و <code dir="ltr">BULK_LOGGED</code> يكسر الـ <bdi dir="ltr">Log Chain</bdi>؟ (الإجابة: لا! التبديل بين <code dir="ltr">FULL</code> و <code dir="ltr">BULK_LOGGED</code> لا يكسر الـ <bdi dir="ltr">Log Chain</bdi>؛ الذي يكسره هو التبديل إلى <code dir="ltr">SIMPLE</code>!).</li>
+<li><strong>Red Flag Answer:</strong> "<code dir="ltr">BULK_LOGGED</code> بيلغي الحاجة لأخذ <bdi dir="ltr">Log Backups.</bdi>"</li>
+</ul>
+<h3 id="q3-senior-ldf-150-gb-backup-log-15-log-chain"><bdi dir="ltr">Q3</bdi> (<bdi dir="ltr">Senior</bdi>): ملف الـ <code dir="ltr">.ldf</code> في قاعدة الإنتاج وصل 150 <bdi dir="ltr">GB</bdi> رغم إن <code dir="ltr">BACKUP LOG</code> شغال كل 15 دقيقة! إزاي هتشخص السبب وتحل المشكلة بدون ما تكسر الـ <bdi dir="ltr">Log Chain</bdi>؟</h3>
+<p><strong>Model Answer:</strong>
+أول خطوة هي الاستعلام عن <strong><code dir="ltr">SELECT name, log_reuse_wait_desc FROM sys.databases</code></strong> لمعرفة السبب الدقيق الذي يمنع <bdi dir="ltr">SQL Server</bdi> من عمل <bdi dir="ltr">Log Truncation:</bdi></p>
+<ul>
+<li>لو السبب <strong><code dir="ltr">ACTIVE_TRANSACTION</code></strong> -&gt; أفحص <code dir="ltr">DBCC OPENTRAN</code> و <code dir="ltr">sys.dm_tran_active_transactions</code> للعثور على المعاملة المنسية المفتوحة وإغلاقها/إنهائها.</li>
+<li>
+<p>لو السبب <strong><code dir="ltr">AVAILABILITY_REPLICA</code></strong> أو <strong><code dir="ltr">REPLICATION</code></strong> -&gt; أفحص تأخر الـ <bdi dir="ltr">Secondary Replica</bdi> أو الـ <bdi dir="ltr">Log Reader Agent.</bdi>
+بعد إزالة السبب، آخذ <code dir="ltr">BACKUP LOG</code> جديد ليحدث <bdi dir="ltr">Truncation</bdi> للـ <bdi dir="ltr">VLFs</bdi>، وإذا كان الحجم مبالغاً فيه بسبب حادثة استثنائية أعمل <code dir="ltr">DBCC SHRINKFILE</code> لمرة واحدة بحجم مدروس ثم أعيد ضبط <bdi dir="ltr">Auto-Growth</bdi> ثابت دون المساس بالـ <bdi dir="ltr">Recovery Model</bdi> (<code dir="ltr">FULL</code>).</p>
+</li>
+<li>
+<p><strong>Follow-up:</strong> لماذا نكره تحويل القاعدة لـ <code dir="ltr">SIMPLE</code> كحل سريع؟ (الإجابة: يكسر الـ <bdi dir="ltr">Log Chain</bdi> فوراً ويلغي القدرة على الاسترداد بين آخر <bdi dir="ltr">Backup</bdi> ولحظة الكسر حتى نأخذ <bdi dir="ltr">Full Backup</bdi> جديداً).</p>
+</li>
+<li><strong>Red Flag Answer:</strong> "أعملها <code dir="ltr">SIMPLE</code> وأمسح ملف الـ <code dir="ltr">.ldf</code> من الويندوز وأرستر السيرفر."</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="12-cheat-sheet" style="text-align: right;">12. Cheat Sheet</h2>
+<table>
+<thead>
+<tr>
+<th>المفهوم</th>
+<th>القاعدة السريعة</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code dir="ltr">SIMPLE</code></strong></td>
+<td>تفريغ تلقائي عند <code dir="ltr">CHECKPOINT</code>؛ ممنوع <code dir="ltr">BACKUP LOG</code>؛ لا يوجد <bdi dir="ltr">Point-in-Time Recovery</bdi></td>
+</tr>
+<tr>
+<td><strong><code dir="ltr">FULL</code></strong></td>
+<td>يتطلب <code dir="ltr">Full Backup</code> أولي + جدول <code dir="ltr">BACKUP LOG</code>؛ يدعم <code dir="ltr">STOPAT</code> و <bdi dir="ltr">Tail-Log</bdi> و <bdi dir="ltr">Always On</bdi></td>
+</tr>
+<tr>
+<td><strong><code dir="ltr">BULK_LOGGED</code></strong></td>
+<td>مؤقت لعمليات الـ <bdi dir="ltr">Bulk</bdi>؛ لا يكسر الـ <bdi dir="ltr">Log Chain</bdi> لكن يمنع <code dir="ltr">STOPAT</code> داخل ذلك الـ <bdi dir="ltr">Log</bdi></td>
+</tr>
+<tr>
+<td><strong>أداة التشخيص الأولى</strong></td>
+<td><code dir="ltr">SELECT name, recovery_model_desc, log_reuse_wait_desc FROM sys.databases;</code></td>
+</tr>
+<tr>
+<td><strong>القاعدة الذهبية للـ <bdi dir="ltr">SLA</bdi></strong></td>
+<td><code dir="ltr">RPO</code> يحدد تردد <code dir="ltr">BACKUP LOG</code>؛ و <code dir="ltr">RTO</code> يحدد تردد <code dir="ltr">FULL</code> + <code dir="ltr">DIFFERENTIAL</code></td>
+</tr>
+</tbody>
+</table>
+  </main>
+  <script>
+(function() {
+  const saved = localStorage.getItem('sg-theme');
+  if (saved) document.documentElement.setAttribute('data-theme', saved);
+  const btn = document.getElementById('themeToggle');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', cur);
+      localStorage.setItem('sg-theme', cur);
+    });
+  }
+})();
+</script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    if (window.mermaid) {
+      mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'loose' });
+    }
+  </script>
+</body>
+</html>

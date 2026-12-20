@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Unit 02: Backup Types, DCM/LSN Internals, `COPY_ONLY` &amp; Tail-Log Backups (أنواع النسخ الاحتياطية وكيف يعمل المحرك داخلياً)</title>
+  <style>
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-alt: #f1f5f9;
+  --text: #0f172a;
+  --muted: #475569;
+  --border: #e2e8f0;
+  --primary: #1d4ed8;
+  --primary-soft: #dbeafe;
+  --accent: #0f766e;
+  --code-bg: #0f172a;
+  --code-text: #e2e8f0;
+  --inline-code-bg: #e2e8f0;
+  --inline-code-text: #0f172a;
+  --warn-bg: #fef3c7;
+  --warn-border: #d97706;
+  --tip-bg: #dcfce7;
+  --tip-border: #16a34a;
+  --note-bg: #e0f2fe;
+  --note-border: #0284c7;
+  --imp-bg: #f3e8ff;
+  --imp-border: #7c3aed;
+}
+
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-alt: #1e293b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --border: #334155;
+  --primary: #60a5fa;
+  --primary-soft: #1e3a8a;
+  --accent: #2dd4bf;
+  --code-bg: #020617;
+  --code-text: #e2e8f0;
+  --inline-code-bg: #1e293b;
+  --inline-code-text: #93c5fd;
+  --warn-bg: #451a03;
+  --warn-border: #f59e0b;
+  --tip-bg: #052e16;
+  --tip-border: #22c55e;
+  --note-bg: #082f49;
+  --note-border: #38bdf8;
+  --imp-bg: #2e1065;
+  --imp-border: #a78bfa;
+}
+
+* { box-sizing: border-box; }
+html { font-size: 16px; scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 2.05;
+  direction: rtl;
+  text-align: right;
+  word-spacing: 0.03em;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.topbar a { color: var(--primary); text-decoration: none; font-weight: 700; }
+.topbar-nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+.theme-btn {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.85rem;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.container {
+  max-width: 980px;
+  margin: 1.5rem auto 3rem;
+  padding: 2rem 2.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+}
+
+h1, h2, h3, h4 {
+  color: var(--text);
+  font-weight: 800;
+  line-height: 1.4;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+h1 {
+  font-size: 1.9rem;
+  border-bottom: 3px solid var(--primary);
+  padding-bottom: 0.6rem;
+  margin: 0 0 1.2rem 0;
+}
+h2 {
+  font-size: 1.4rem;
+  margin: 2.2rem 0 0.9rem 0;
+  padding-right: 0.75rem;
+  border-right: 4px solid var(--primary);
+}
+h3 { font-size: 1.12rem; margin: 1.6rem 0 0.7rem 0; color: var(--primary); }
+
+p { margin: 0.9rem 0; }
+ul, ol { padding-right: 1.6rem; margin: 0.8rem 0 1rem 0; }
+li { margin: 0.55rem 0; line-height: 1.95; }
+
+a { color: var(--primary); }
+bdi { unicode-bidi: isolate; }
+
+code {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  font-size: 0.84em;
+  background: var(--inline-code-bg);
+  color: var(--inline-code-text);
+  padding: 0.06rem 0.38rem;
+  margin: 0 0.16rem;
+  border-radius: 5px;
+  direction: ltr;
+  unicode-bidi: isolate;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+pre, .codehilite {
+  direction: ltr !important;
+  text-align: left !important;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border-radius: 10px;
+  padding: 0.95rem 1.2rem;
+  overflow-x: auto;
+  margin: 1.2rem 0;
+  border: 1px solid #1e293b;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+pre code, .codehilite code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Pygments Highlighting (One-Dark inspired) */
+.codehilite .k, .codehilite .kd, .codehilite .kn, .codehilite .kr { color: #c084fc; font-weight: 600; }
+.codehilite .s, .codehilite .s1, .codehilite .s2 { color: #86efac; }
+.codehilite .c, .codehilite .c1, .codehilite .cm { color: #94a3b8; font-style: italic; }
+.codehilite .mi, .codehilite .mf, .codehilite .m { color: #fbbf24; }
+.codehilite .nf, .codehilite .nb { color: #38bdf8; }
+.codehilite .o { color: #f472b6; }
+.codehilite .nv { color: #fdba74; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.2rem 0;
+  font-size: 0.93rem;
+  break-inside: avoid;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 0.65rem 0.85rem;
+  vertical-align: top;
+}
+th {
+  background: var(--surface-alt);
+  font-weight: 700;
+  color: var(--text);
+}
+tr:nth-child(even) td { background: rgba(148, 163, 184, 0.06); }
+
+blockquote {
+  margin: 1rem 0;
+  padding: 0.9rem 1.2rem;
+  border-right: 4px solid var(--note-border);
+  background: var(--note-bg);
+  border-radius: 8px;
+  break-inside: avoid;
+}
+blockquote.callout-warning { border-right-color: var(--warn-border); background: var(--warn-bg); }
+blockquote.callout-tip { border-right-color: var(--tip-border); background: var(--tip-bg); }
+blockquote.callout-important { border-right-color: var(--imp-border); background: var(--imp-bg); }
+
+details {
+  margin: 1rem 0;
+  padding: 0.8rem 1.1rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  break-inside: avoid;
+}
+summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.toc-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.9rem 1.25rem;
+  margin-bottom: 1.5rem;
+  break-inside: avoid;
+}
+.toc-box h3 { margin: 0 0 0.5rem 0; font-size: 1.05rem; }
+.toc-box ul {
+  margin: 0;
+  padding-right: 1.2rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem 1.5rem;
+  list-style-type: disc;
+}
+.toc-box ul ul { display: none; }
+.toc-box li { margin: 0.15rem 0; font-size: 0.92rem; }
+
+.mermaid-box {
+  direction: ltr;
+  text-align: center;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+  margin: 1.2rem 0;
+  break-inside: avoid;
+}
+.mermaid-fallback {
+  direction: ltr;
+  text-align: left;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+.card {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.1rem 1.25rem;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.card:hover { transform: translateY(-2px); border-color: var(--primary); }
+.card-title { font-weight: 800; color: var(--primary); font-size: 1.05rem; margin-bottom: 0.3rem; }
+.card-meta { font-size: 0.85rem; color: var(--muted); }
+
+@media print {
+  @page { size: A4; margin: 16mm 14mm; }
+  body { background: #fff !important; color: #000 !important; font-size: 10.5pt; line-height: 1.95; }
+  p { margin: 0.75rem 0; }
+  li { margin: 0.45rem 0; line-height: 1.9; }
+  code { font-size: 0.82em; padding: 0.04rem 0.32rem; margin: 0 0.14rem; }
+  .topbar, .theme-btn { display: none !important; }
+  .container { max-width: 100%; margin: 0; padding: 0; border: none; box-shadow: none; }
+  pre, .codehilite {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    padding: 0.75rem 0.95rem !important;
+    margin: 1rem 0 !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+  .mermaid-box { break-inside: avoid; padding: 0.6rem; }
+  .mermaid-box svg { max-width: 100% !important; max-height: 220mm !important; height: auto !important; }
+  .codehilite .k, .codehilite .kd, .codehilite .kn, .codehilite .kr { color: #6d28d9 !important; }
+  .codehilite .s, .codehilite .s1, .codehilite .s2 { color: #15803d !important; }
+  .codehilite .c, .codehilite .c1, .codehilite .cm { color: #64748b !important; }
+  .codehilite .nf, .codehilite .nb { color: #0369a1 !important; }
+  .codehilite .mi, .codehilite .mf, .codehilite .m { color: #b45309 !important; }
+  details { border: 1px solid #cbd5e1; break-inside: auto !important; }
+  details[open] > summary { margin-bottom: 0.4rem; }
+}
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="topbar-nav">
+      <a href="00-index.html">🏠 الرئيسية</a>
+      <a href="practice.html">🧪 التدريبات (Practice)</a><a href="resources.html">📚 المصادر (Resources)</a>
+    </nav>
+    <button id="themeToggle" class="theme-btn" type="button">🌓 تبديل المظهر</button>
+  </header>
+  <main class="container">
+    <div class="toc-box"><h3>فهرس المحتويات (Table of Contents)</h3><div class="toc">
+<ul>
+<li><a dir="ltr" href="#1-slide-recap" style="display:inline-block;">1. Slide Recap</a></li>
+<li><a dir="ltr" href="#2-from-zero" style="display:inline-block;">2. From Zero</a></li>
+<li><a dir="ltr" href="#3-deep-dive" style="display:inline-block;">3. Deep Dive</a></li>
+<li><a dir="ltr" href="#4-beyond-the-slides" style="display:inline-block;">4. Beyond the Slides</a></li>
+<li><a dir="ltr" href="#5-comparisons" style="display:inline-block;">5. Comparisons</a></li>
+<li><a dir="ltr" href="#6-definitions" style="display:inline-block;">6. Definitions</a></li>
+<li><a dir="ltr" href="#7-real-world-usage" style="display:inline-block;">7. Real-World Usage</a></li>
+<li><a dir="ltr" href="#8-common-mistakes" style="display:inline-block;">8. Common Mistakes</a></li>
+<li><a dir="ltr" href="#9-best-practices" style="display:inline-block;">9. Best Practices</a></li>
+<li><a dir="ltr" href="#10-senior-insights" style="display:inline-block;">10. Senior Insights</a></li>
+<li><a dir="ltr" href="#11-interview-questions" style="display:inline-block;">11. Interview Questions</a></li>
+<li><a dir="ltr" href="#12-cheat-sheet" style="display:inline-block;">12. Cheat Sheet</a></li>
+</ul>
+</div>
+</div>
+    <h1 id="unit-02-backup-types-dcmlsn-internals-copy_only-tail-log-backups">Unit 02: Backup Types, DCM/LSN Internals, <code dir="ltr">COPY_ONLY</code> &amp; <bdi dir="ltr">Tail-Log Backups</bdi> (أنواع النسخ الاحتياطية وكيف يعمل المحرك داخلياً)</h1>
+<blockquote>
+<p><strong>Official Source Basis:</strong> Microsoft Learn — <em>Differential Backups</em>, <em>Transaction Log Backups</em>, <em>Copy-Only Backups</em>, <em>Tail-Log Backups</em>, &amp; <em>BACKUP (Transact-SQL)</em><br/>
+<strong>Target Engine:</strong> Microsoft SQL Server (2016+ / 2019 / 2022 / 2025)</p>
+</blockquote>
+<hr/>
+<h2 dir="ltr" id="1-slide-recap" style="text-align: right;">1. Slide Recap</h2>
+<p>استناداً إلى التوثيق الرسمي لـ <strong>Microsoft Learn</strong>، يوفر <bdi dir="ltr">SQL Server</bdi> خمسة أنواع وأنماط رئيسية للنسخ الاحتياطي يجب أن يتقنها كل مطور <bdi dir="ltr">Backend / DBA:</bdi></p>
+<ol>
+<li><strong>Full Database Backup (<code dir="ltr">BACKUP DATABASE</code>):</strong> ينسخ قاعدة البيانات بالكامل (جميع الصفحات المستخدمة في ملفات البيانات) بالإضافة إلى الجزء اللازم من الـ <bdi dir="ltr">Transaction Log</bdi> لإرجاعها لحالة متسقة (<strong>Consistent Point</strong>) لحظة انتهاء النسخ. يعمل كـ <strong><bdi dir="ltr">Differential Base</bdi> (الأساس التفاضلي)</strong> لكل <bdi dir="ltr">Differential Backup</bdi> لاحق.</li>
+<li><strong>Differential Backup (<code dir="ltr">WITH DIFFERENTIAL</code>):</strong> ينسخ <strong>فقط الـ <bdi dir="ltr">Extents</bdi> (<code dir="ltr">64 KB</code>) التي تغيرت منذ آخر <code dir="ltr">Full Backup</code></strong> (وليس منذ آخر <bdi dir="ltr">Differential</bdi>!). لذلك هو <strong>تراكمي (<bdi dir="ltr">Cumulative</bdi>)</strong> — وعند الاسترداد تحتاج آخر <bdi dir="ltr">Full Backup +</bdi> <strong>آخر <bdi dir="ltr">Differential Backup</bdi> واحد فقط</strong>!</li>
+<li><strong>Transaction Log Backup (<code dir="ltr">BACKUP LOG</code>):</strong> متاح في <code dir="ltr">FULL</code> و <code dir="ltr">BULK_LOGGED</code> فقط؛ ينسخ كل سجلات الـ <bdi dir="ltr">Log</bdi> منذ آخر <bdi dir="ltr">Log Backup</bdi> ويُفرّغ (<bdi dir="ltr">Truncate</bdi>) الـ <bdi dir="ltr">VLFs</bdi> القديمة. يشكل سلسلة متصلة تسمى <strong>Log Chain</strong> مربوطة بأرقام <strong><code dir="ltr">LSN</code></strong>.</li>
+<li><strong>Copy-Only Backup (<code dir="ltr">WITH COPY_ONLY</code>):</strong> نسخة احتياطية مستقلة تماماً عن السلسلة المجدولة:</li>
+<li><code dir="ltr">COPY_ONLY</code> Full Backup: <strong>لا يغيّر الـ <bdi dir="ltr">Differential Base</bdi></strong> (فلا يكسر النسخ التفاضلية المجدولة!).</li>
+<li><code dir="ltr">COPY_ONLY</code> Log Backup: <strong>لا يُفرّغ (<bdi dir="ltr">Does NOT truncate</bdi>) الـ <bdi dir="ltr">Transaction Log</bdi></strong> (فلا يكسر الـ <bdi dir="ltr">Log Chain</bdi>!).</li>
+<li><strong>Tail-Log Backup (<code dir="ltr">WITH NO_TRUNCATE, NORECOVERY</code>):</strong> آخر <bdi dir="ltr">Log Backup</bdi> يؤخذ لالتقاط الـ <bdi dir="ltr">Log</bdi> النشط غير المنسوخ لحظة وقوع كارثة أو قبل بدء عملية <code dir="ltr">RESTORE</code> لتقليل فقدان البيانات إلى الصفر!</li>
+<li><strong>خيارات الحماية والأداء الإلزامية في الإنتاج:</strong></li>
+<li><strong><code dir="ltr">WITH COMPRESSION</code>:</strong> يضغط النسخة الاحتياطية (توفير 60%–80% من المساحة ووقت <bdi dir="ltr">I/O</bdi> أسرع بكثير!).</li>
+<li><strong><code dir="ltr">WITH CHECKSUM</code>:</strong> يتحقق من <bdi dir="ltr">Page Checksums</bdi> أثناء القراءة ويكتب <bdi dir="ltr">Backup Checksum</bdi> للتحقق من سلامة الملف لاحقاً.</li>
+<li><strong><code dir="ltr">RESTORE VERIFYONLY</code>:</strong> يفحص قابلية قراءة ملف الـ <bdi dir="ltr">Backup</bdi> وسلامة الـ <bdi dir="ltr">Header</bdi> والـ <bdi dir="ltr">Checksums</bdi> دون استرداد البيانات فعلياً.</li>
+</ol>
+<blockquote class="callout-warning">
+<p>⚠️ تنبيه:
+<strong><bdi dir="ltr">Common Misconceptions Corrected</bdi> (تصحيحات حرجة من <bdi dir="ltr">Microsoft Learn</bdi>):</strong>
+1. <strong>خطأ "الـ <bdi dir="ltr">Differential Backup</bdi> ينسخ التغييرات منذ آخر <bdi dir="ltr">Differential</bdi>":</strong> خطأ شائع جداً! في <bdi dir="ltr">SQL Server</bdi> الـ <bdi dir="ltr">Differential Backup</bdi> <strong>تراكمي</strong> وينسخ التغييرات منذ <strong>آخر <code dir="ltr">Full Backup</code> (الـ <bdi dir="ltr">Differential Base</bdi>)</strong> فقط! ولذلك عند الاسترداد تتجاهل كل الـ <bdi dir="ltr">Differentials</bdi> القديمة وتسترجع <strong>آخر <bdi dir="ltr">Differential</bdi> فقط</strong>.
+2. <strong>خطأ "أخذت <code dir="ltr">Full Backup</code> سريع عشان أوديه لسيرفر الـ <bdi dir="ltr">Staging</bdi>":</strong> لو أخذت <bdi dir="ltr">Full Backup</bdi> عادي (بدون <strong><code dir="ltr">WITH COPY_ONLY</code></strong>) على الإنتاج في نص الأسبوع، فأنت <strong>غيّرت الـ <bdi dir="ltr">Differential Base</bdi>!</strong> وبالتالي لما ييجي وقت الكارثة، الـ <bdi dir="ltr">Differential Backup</bdi> الليلة دي مش هيرضى يشتغل على الـ <bdi dir="ltr">Full Backup</bdi> بتاع يوم الأحد!</p>
+</blockquote>
+<hr/>
+<h2 dir="ltr" id="2-from-zero" style="text-align: right;">2. From Zero</h2>
+<p>تخيل إنك بتصوّر <strong>كتاب من 1,000 صفحة</strong> كل يوم فيه تعديلات:</p>
+<ul>
+<li><strong><bdi dir="ltr">Full Backup</bdi> (يوم الأحد):</strong> صوّرت الكتاب كله (الـ 1,000 صفحة) وحطيته في أرشيف الخزنة، وده بقى "النسخة المرجعية (<code dir="ltr">Differential Base</code>)".</li>
+<li><strong><bdi dir="ltr">Differential Backup</bdi> (الاثنين / الثلاثاء / الأربعاء):</strong> كل صفحة بتتعدل من يوم الأحد بنحط عليها <strong>استيكر أصفر (<code dir="ltr">DCM Bit = 1</code>)</strong>:</li>
+<li>الاثنين عدّلت 10 صفحات -&gt; بتصوّر الـ 10 صفحات دول.</li>
+<li>الثلاثاء عدّلت 5 صفحات زيادة -&gt; بتصوّر الـ <strong>15 صفحة</strong> (من يوم الأحد!).</li>
+<li>الأربعاء عدّلت 5 صفحات زيادة -&gt; بتصوّر الـ <strong>20 صفحة</strong> (من يوم الأحد!).</li>
+<li>لما يحصل حريق يوم الأربعاء، مش محتاج تجيب نسخ الاثنين والثلاثاء؛ هات <strong>كتاب الأحد (<bdi dir="ltr">Full</bdi>)</strong> + <strong>الـ 20 صفحة بتاعة الأربعاء (آخر <bdi dir="ltr">Diff</bdi>)</strong> بس!</li>
+<li><strong><bdi dir="ltr">Transaction Log Backup</bdi> (كل 15 دقيقة):</strong> ده دفتر يومية بيكتب سطر بكل تعديل لحظة بلحظة بين كل <bdi dir="ltr">Diff</bdi> والتاني.</li>
+<li><strong><code dir="ltr">COPY_ONLY</code> Backup:</strong> لو زميلك طلب نسخة من الكتاب يذاكر منها، بتاخدله صورة <strong>من غير ما تشيل الاستيكرات الصفراء</strong> (<code dir="ltr">DCM Bits</code>) عشان ما تبوظش نظام التصوير بتاعك!</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="3-deep-dive" style="text-align: right;">3. Deep Dive</h2>
+<h3 dir="ltr" id="31-how-sql-server-tracks-differential-changes-internally-dcm-pages" style="text-align: right;">3.1 How SQL Server Tracks Differential Changes Internally (<code dir="ltr">DCM</code> Pages)</h3>
+<p>كيف يعرف <bdi dir="ltr">SQL Server</bdi> بسرعة فائقة أي الـ <bdi dir="ltr">Extents</bdi> تغيرت منذ آخر <bdi dir="ltr">Full Backup</bdi> دون قراءة كل البيانات؟
+كل ملف بيانات (<code dir="ltr">.mdf</code>/<code dir="ltr">.ndf</code>) يحتوي على صفحة نظام كل <code dir="ltr">~4 GB</code> تسمى <strong>DCM (Differential Changed Map)</strong>؛ فيها <strong><bdi dir="ltr">Bit</bdi> واحد لكل <bdi dir="ltr">Extent</bdi> (<code dir="ltr">64 KB</code>)</strong>:</p>
+<ul>
+<li>عند أخذ <strong>Full Backup</strong> (بدون <code dir="ltr">COPY_ONLY</code>)، يقوم <bdi dir="ltr">SQL Server</bdi> بتصفير كل الـ <bdi dir="ltr">Bits</bdi> في الـ <bdi dir="ltr">DCM</bdi> (<code dir="ltr">0</code>).</li>
+<li>عند أي <code dir="ltr">INSERT</code>/<code dir="ltr">UPDATE</code>/<code dir="ltr">DELETE</code> يعدّل صفحة، يقلب <bdi dir="ltr">SQL Server</bdi> الـ <bdi dir="ltr">Bit</bdi> الخاص بالـ <bdi dir="ltr">Extent</bdi> بتاعها إلى <code dir="ltr">1</code>.</li>
+<li>عند أخذ <strong>Differential Backup</strong>، يقرأ <bdi dir="ltr">SQL Server</bdi> صفحة الـ <bdi dir="ltr">DCM</bdi> وينسخ فقط الـ <bdi dir="ltr">Extents</bdi> التي قيمتها <code dir="ltr">1</code> — <strong>ولا يصفّر الـ <bdi dir="ltr">DCM</bdi></strong>! (لذلك يظل <bdi dir="ltr">Differential</bdi> تراكمياً حتى الـ <bdi dir="ltr">Full Backup</bdi> التالي!).</li>
+</ul>
+<h3 dir="ltr" id="32-the-lsn-chain-log-sequence-numbers" style="text-align: right;">3.2 The LSN Chain (Log Sequence Numbers)</h3>
+<p>كل سجل في الـ <bdi dir="ltr">Transaction Log</bdi> له رقم فريد متزايد يسمى <strong>LSN</strong>. ولكل ملف <bdi dir="ltr">Backup 4</bdi> أرقام رئيسية في الهيدر (<code dir="ltr">RESTORE HEADERONLY</code>):</p>
+<ul>
+<li><code dir="ltr">FirstLSN</code> و <code dir="ltr">LastLSN</code>: نطاق السجلات الموجودة داخل هذا الملف.</li>
+<li><code dir="ltr">DatabaseBackupLSN</code>: رقم الـ <bdi dir="ltr">LSN</bdi> الخاص بآخر <code dir="ltr">Full Backup</code> (يربط الـ <bdi dir="ltr">Differential</bdi> بالـ <bdi dir="ltr">Full Base</bdi> الخاص به!).</li>
+<li><code dir="ltr">CheckpointLSN</code>: نقطة التزامن التي يبدأ منها الـ <bdi dir="ltr">Recovery.</bdi></li>
+</ul>
+<h3 dir="ltr" id="33-complete-production-backup-sequence-verified-on-sql-server-2025" style="text-align: right;">3.3 Complete Production Backup Sequence (Verified on SQL Server 2025)</h3>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- 1) Full Database Backup (الأساس — مع COMPRESSION و CHECKSUM)</span>
+<span class="n">BACKUP</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span>
+<span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Full.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">INIT</span><span class="p">,</span><span class="w"> </span><span class="n">FORMAT</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="p">,</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">,</span><span class="w"> </span><span class="n">STATS</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span>
+<span class="w">     </span><span class="n">NAME</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'StudyGuide_Session11_Lab - Full Backup'</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 2) Ad-hoc Copy-Only Backup (لا يكسر الـ Differential Base أبداً!)</span>
+<span class="n">BACKUP</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span>
+<span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_CopyOnly.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">COPY_ONLY</span><span class="p">,</span><span class="w"> </span><span class="n">INIT</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="p">,</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 3) Differential Backup (ينسخ الـ Extents المعدّلة منذ S11_Full.bak فقط)</span>
+<span class="n">BACKUP</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span>
+<span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Diff.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">DIFFERENTIAL</span><span class="p">,</span><span class="w"> </span><span class="n">INIT</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="p">,</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">,</span><span class="w"> </span><span class="n">STATS</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">25</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 4) Transaction Log Backup (ينسخ الـ Log ويفرّغ الـ VLFs)</span>
+<span class="n">BACKUP</span><span class="w"> </span><span class="n">LOG</span><span class="w"> </span><span class="n">StudyGuide_Session11_Lab</span>
+<span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Log1.trn'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">INIT</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="p">,</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">;</span>
+<span class="k">GO</span>
+
+<span class="c1">-- 5) التحقق من سلامة الملفات ومراجعة الـ LSN Chain</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="n">VERIFYONLY</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Full.bak'</span><span class="w"> </span><span class="k">WITH</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">;</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="n">HEADERONLY</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Full.bak'</span><span class="p">;</span>
+<span class="n">RESTORE</span><span class="w"> </span><span class="n">FILELISTONLY</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'C:\Temp\S11_Full.bak'</span><span class="p">;</span>
+<span class="k">GO</span>
+</code></pre></div>
+<hr/>
+<h2 dir="ltr" id="4-beyond-the-slides" style="text-align: right;">4. Beyond the Slides</h2>
+<ol>
+<li>
+<p><strong>لماذا <code dir="ltr">BACKUP</code> في <bdi dir="ltr">SQL Server</bdi> لا يوقف المستخدمين (<bdi dir="ltr">Online Backup</bdi>)؟</strong>
+   الـ <bdi dir="ltr">Backup</bdi> في <bdi dir="ltr">SQL Server</bdi> عملية <strong>Online</strong>؛ لا تقفل الجداول (<code dir="ltr">No Table Locks</code>)! أثناء نسخ الصفحات، المستخدمون يكملون القراءة والكتابة عادي جداً، وأي تعديلات تحدث <strong>أثناء</strong> تشغيل الـ <bdi dir="ltr">Backup</bdi> يتم تضمين الجزء المقابل لها من الـ <bdi dir="ltr">Transaction Log</bdi> في نهاية ملف الـ <code dir="ltr">.bak</code> بحيث تكون النسخة متسقة تماماً لحظة اكتمالها!</p>
+</li>
+<li>
+<p><strong>التشفير المدمج للنسخ الاحتياطية (<code dir="ltr">Backup Encryption</code>):</strong>
+   بدءاً من <bdi dir="ltr">SQL Server 2014+</bdi>، يمكنك تشفير ملف <code dir="ltr">.bak</code> نفسه باستخدام شهادة (<code dir="ltr">AES_256</code> + <bdi dir="ltr">Certificate</bdi>) لمنع أي شخص يسرق ملف الـ <bdi dir="ltr">Backup</bdi> من قراءة بيانات العملاء على سيرفر آخر!</p>
+</li>
+<li>
+<p><strong>الـ <bdi dir="ltr">Striping</bdi> (تقسيم النسخة على عدة ملفات لتسريع الأداء):</strong>
+   لقواعد البيانات الضخمة (500 <bdi dir="ltr">GB+</bdi>)، كتابة <code dir="ltr">TO DISK = 'F1.bak', DISK = 'F2.bak', DISK = 'F3.bak', DISK = 'F4.bak'</code> تشغّل 4 خيوط كتابة متوازية (<strong>Parallel I/O Threads</strong>) وتضاعف سرعة الـ <bdi dir="ltr">Backup</bdi> والـ <bdi dir="ltr">Restore</bdi>، مع الانتباه أن <strong>فقدان ملف واحد من الـ 4 يُتلف المجموعة كلها!</strong></p>
+</li>
+<li>
+<p><strong>متى يتوقف الـ <bdi dir="ltr">Differential Backup</bdi> عن كونه مفيداً؟</strong>
+   عندما يتجاوز حجم الـ <bdi dir="ltr">Differential Backup</bdi> نسبة <strong>70%–80%</strong> من حجم الـ <bdi dir="ltr">Full Backup</bdi> (لأن معظم الـ <bdi dir="ltr">Extents</bdi> تغيرت)، حينها يصبح أخذ <strong><bdi dir="ltr">Full Backup</bdi> جديد</strong> أسرع وأوفر في المساحة ووقت الـ <bdi dir="ltr">Restore</bdi>!</p>
+</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="5-comparisons" style="text-align: right;">5. Comparisons</h2>
+<h3 dir="ltr" id="51-full-vs-differential-vs-transaction-log-vs-copy-only-vs-tail-log" style="text-align: right;">5.1 Full vs Differential vs Transaction Log vs Copy-Only vs Tail-Log</h3>
+<table>
+<thead>
+<tr>
+<th>النوع</th>
+<th>ما الذي ينسخه؟</th>
+<th>هل يصفر الـ <code dir="ltr">DCM</code>؟</th>
+<th>هل يفرّغ الـ <bdi dir="ltr">Log</bdi>؟</th>
+<th>يعتمد على</th>
+<th>أسرع وقت للـ <bdi dir="ltr">Restore</bdi></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Full</strong></td>
+<td>كامل البيانات + <bdi dir="ltr">Log</bdi> التزامن</td>
+<td><strong>نعم</strong></td>
+<td>لا</td>
+<td>مستقل تماماً</td>
+<td>سريع (ملف واحد)</td>
+</tr>
+<tr>
+<td><strong>Differential</strong></td>
+<td>الـ <bdi dir="ltr">Extents</bdi> المعدلة منذ آخر <bdi dir="ltr">Full</bdi></td>
+<td><strong>لا</strong></td>
+<td>لا</td>
+<td>آخر <strong>Full</strong> فقط</td>
+<td>متوسط (<bdi dir="ltr">Full +</bdi> آخر <bdi dir="ltr">Diff</bdi>)</td>
+</tr>
+<tr>
+<td><strong>Transaction Log</strong></td>
+<td>سجلات الـ <bdi dir="ltr">Log</bdi> منذ آخر <bdi dir="ltr">Log Backup</bdi></td>
+<td>لا</td>
+<td><strong>نعم</strong></td>
+<td><bdi dir="ltr">Full +</bdi> سلسلة الـ <bdi dir="ltr">Logs</bdi> المتصلة</td>
+<td>يعتمد على عدد ملفات الـ <bdi dir="ltr">Log</bdi></td>
+</tr>
+<tr>
+<td><strong>Copy-Only (Full)</strong></td>
+<td>كامل البيانات + <bdi dir="ltr">Log</bdi> التزامن</td>
+<td><strong>لا (آمن!)</strong></td>
+<td>لا</td>
+<td>مستقل تماماً</td>
+<td>سريع (ملف واحد)</td>
+</tr>
+<tr>
+<td><strong>Tail-Log</strong></td>
+<td>الـ <bdi dir="ltr">Log</bdi> النشط الأخير قبل الـ <bdi dir="ltr">Restore</bdi></td>
+<td>لا</td>
+<td>لا (<code dir="ltr">NO_TRUNCATE</code>)</td>
+<td>آخر <bdi dir="ltr">Log</bdi> في السلسلة</td>
+<td>ينقذ آخر ثوانٍ قبل الكارثة</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Decision Rule:</strong> جدول الإنتاج القياسي في الشركات: <strong><bdi dir="ltr">Full Backup</bdi> أسبوعياً</strong> (أو يومياً للقواعد الصغيرة) + <strong><bdi dir="ltr">Differential Backup</bdi> يومياً</strong> (لتقليل عدد الـ <bdi dir="ltr">Logs</bdi> المطلوبة عند الاسترداد) + <strong><bdi dir="ltr">Transaction Log Backup</bdi> كل 5–15 دقيقة</strong> (لتحقيق <code dir="ltr">RPO</code> منخفض) + <strong><code dir="ltr">COPY_ONLY</code></strong> لأي نسخة استثنائية لـ <bdi dir="ltr">Dev/Staging</bdi>!</p>
+<hr/>
+<h2 dir="ltr" id="6-definitions" style="text-align: right;">6. Definitions</h2>
+<ul>
+<li><strong>DCM (Differential Changed Map):</strong> صفحة نظام داخل ملفات البيانات تسجل بـ <bdi dir="ltr">Bit</bdi> واحد كل <bdi dir="ltr">Extent</bdi> (<code dir="ltr">64 KB</code>) تم تعديله منذ آخر <bdi dir="ltr">Full Backup.</bdi></li>
+<li><strong>LSN (Log Sequence Number):</strong> رقم تسلسلي فريد لكل سجل في الـ <bdi dir="ltr">Transaction Log</bdi> يضمن <bdi dir="ltr">SQL Server</bdi> من خلاله ترتيب وسلامة سلسلة الاسترداد.</li>
+<li><strong>Differential Base:</strong> آخر <code dir="ltr">Full Database Backup</code> (غير <bdi dir="ltr">Copy-Only</bdi>) تُقاس التغييرات بالنسبة إليه في كل <bdi dir="ltr">Differential Backup</bdi> لاحق.</li>
+<li><strong>Tail-Log Backup:</strong> نسخة احتياطية خاصة لآخر سجلات الـ <bdi dir="ltr">Transaction Log</bdi> النشطة قبل البدء بعملية <bdi dir="ltr">Restore</bdi>، لمنع فقدان التعديلات الأخيرة.</li>
+<li><strong><code dir="ltr">RESTORE HEADERONLY</code> / <code dir="ltr">FILELISTONLY</code> / <code dir="ltr">VERIFYONLY</code>:</strong> أوامر فحص تقرأ <bdi dir="ltr">metadata</bdi> ملف الـ <code dir="ltr">.bak</code> (الـ <bdi dir="ltr">LSN</bdi> والتواريخ وأسماء الملفات المنطقية) وتتحقق من سلامة الـ <bdi dir="ltr">Checksum</bdi> قبل الاسترداد.</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="7-real-world-usage" style="text-align: right;">7. Real-World Usage</h2>
+<p>في بيئات الإنتاج الحقيقية، لا يكتب أحد أوامر <bdi dir="ltr">Backup</bdi> يدوياً؛ تُدار عبر <strong>SQL Server Agent Jobs</strong> باستخدام سكريبتات <strong>Ola Hallengren Maintenance Solution</strong> الشهيرة (المعيار الصناعي العالمي في <bdi dir="ltr">SQL Server</bdi>)، والتي تولد وتدير تلقائياً:</p>
+<ul>
+<li><code dir="ltr">Full</code> يوم الأحد الساعة 02:00 صباحاً (<code dir="ltr">CHECKSUM</code>, <code dir="ltr">COMPRESS</code>, <code dir="ltr">VERIFY</code>).</li>
+<li><code dir="ltr">Differential</code> من الاثنين إلى السبت الساعة 02:00 صباحاً.</li>
+<li><code dir="ltr">Transaction Log</code> كل 15 دقيقة على مدار الساعة مع حذف النسخ الأقدم من 7 أيام تلقائياً (<code dir="ltr">CleanupTime = 168</code>) ونسخها إلى <bdi dir="ltr">Azure Blob Storage</bdi> أو <bdi dir="ltr">NAS</bdi> منفصل (قاعدة <strong>3-2-1 Backup Rule</strong>: 3 نسخ، على وسيطين مختلفين، ونسخة خارج الموقع <bdi dir="ltr">Off-site</bdi>).</li>
+</ul>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="c1">-- مراجعة سجل النسخ الاحتياطية الحديثة من msdb (تقرير تدقيق يومي)</span>
+<span class="k">SELECT</span><span class="w"> </span><span class="n">TOP</span><span class="w"> </span><span class="mi">10</span>
+<span class="w">    </span><span class="n">bs</span><span class="p">.</span><span class="n">database_name</span><span class="p">,</span>
+<span class="w">    </span><span class="k">CASE</span><span class="w"> </span><span class="n">bs</span><span class="p">.</span><span class="k">type</span>
+<span class="w">        </span><span class="k">WHEN</span><span class="w"> </span><span class="s1">'D'</span><span class="w"> </span><span class="k">THEN</span><span class="w"> </span><span class="s1">'Full'</span>
+<span class="w">        </span><span class="k">WHEN</span><span class="w"> </span><span class="s1">'I'</span><span class="w"> </span><span class="k">THEN</span><span class="w"> </span><span class="s1">'Differential'</span>
+<span class="w">        </span><span class="k">WHEN</span><span class="w"> </span><span class="s1">'L'</span><span class="w"> </span><span class="k">THEN</span><span class="w"> </span><span class="s1">'Log'</span>
+<span class="w">    </span><span class="k">END</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">BackupType</span><span class="p">,</span>
+<span class="w">    </span><span class="n">bs</span><span class="p">.</span><span class="n">is_copy_only</span><span class="p">,</span>
+<span class="w">    </span><span class="n">bs</span><span class="p">.</span><span class="n">backup_start_date</span><span class="p">,</span>
+<span class="w">    </span><span class="n">bs</span><span class="p">.</span><span class="n">backup_finish_date</span><span class="p">,</span>
+<span class="w">    </span><span class="k">CAST</span><span class="p">(</span><span class="n">bs</span><span class="p">.</span><span class="n">compressed_backup_size</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">1048576</span><span class="p">.</span><span class="mi">0</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="nb">DECIMAL</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span><span class="mi">2</span><span class="p">))</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">CompressedMB</span><span class="p">,</span>
+<span class="w">    </span><span class="n">bmf</span><span class="p">.</span><span class="n">physical_device_name</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">msdb</span><span class="p">.</span><span class="n">dbo</span><span class="p">.</span><span class="n">backupset</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">bs</span>
+<span class="k">INNER</span><span class="w"> </span><span class="k">JOIN</span><span class="w"> </span><span class="n">msdb</span><span class="p">.</span><span class="n">dbo</span><span class="p">.</span><span class="n">backupmediafamily</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">bmf</span>
+<span class="w">    </span><span class="k">ON</span><span class="w"> </span><span class="n">bs</span><span class="p">.</span><span class="n">media_set_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bmf</span><span class="p">.</span><span class="n">media_set_id</span>
+<span class="k">ORDER</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">bs</span><span class="p">.</span><span class="n">backup_finish_date</span><span class="w"> </span><span class="k">DESC</span><span class="p">;</span>
+</code></pre></div>
+<hr/>
+<h2 dir="ltr" id="8-common-mistakes" style="text-align: right;">8. Common Mistakes</h2>
+<h3 id="mistake-1-full-backup-with-copy_only"><bdi dir="ltr">Mistake 1:</bdi> أخذ <bdi dir="ltr">Full Backup</bdi> يدوي بدون <code dir="ltr">WITH COPY_ONLY</code> على سيرفر الإنتاج</h3>
+<p><strong><bdi dir="ltr">BAD</bdi> (يصفر الـ <bdi dir="ltr">DCM</bdi> ويكسر الـ <bdi dir="ltr">Differential Base</bdi> للنسخ المجدولة!):</strong></p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="n">BACKUP</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">ProductionDB</span>
+<span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Temp\ForDeveloper.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">INIT</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="p">;</span>
+</code></pre></div>
+<p><strong><bdi dir="ltr">GOOD</bdi> (الصح — استخدم <code dir="ltr">WITH COPY_ONLY</code> دائماً للنسخ الاستثنائية!):</strong></p>
+<div class="codehilite"><pre dir="ltr"><span></span><code dir="ltr"><span class="n">BACKUP</span><span class="w"> </span><span class="k">DATABASE</span><span class="w"> </span><span class="n">ProductionDB</span>
+<span class="k">TO</span><span class="w"> </span><span class="n">DISK</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">N</span><span class="s1">'D:\Temp\ForDeveloper.bak'</span>
+<span class="k">WITH</span><span class="w"> </span><span class="n">COPY_ONLY</span><span class="p">,</span><span class="w"> </span><span class="n">INIT</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="p">,</span><span class="w"> </span><span class="n">CHECKSUM</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="mistake-2-backup-c-d-mdf"><bdi dir="ltr">Mistake 2:</bdi> حفظ ملفات الـ <bdi dir="ltr">Backup</bdi> على نفس القرص الصلب (<code dir="ltr">C:\</code> أو <code dir="ltr">D:\</code>) الموجود عليه <code dir="ltr">.mdf</code></h3>
+<p><strong>BAD:</strong> لو احترق الهارد ديسك أو أصاب السيرفر <bdi dir="ltr">Ransomware</bdi>، ستفقد قاعدة البيانات <strong>وكل النسخ الاحتياطية معاً!</strong><br/>
+<strong>GOOD:</strong> احفظ النسخ على <bdi dir="ltr">Network Share</bdi> معزول أو <strong>Azure Blob Storage (<code dir="ltr">TO URL = 'https://myaccount.blob.core.windows.net/backups/prod.bak'</code>)</strong> بصلاحيات <bdi dir="ltr">Immutable/Write-Once.</bdi></p>
+<hr/>
+<h2 dir="ltr" id="9-best-practices" style="text-align: right;">9. Best Practices</h2>
+<ol>
+<li><strong>استخدم <code dir="ltr">WITH COMPRESSION, CHECKSUM</code> في كل أمر <code dir="ltr">BACKUP</code></strong> بدون استثناء لتقليل حجم التخزين وكشف تلف البيانات مبكراً.</li>
+<li><strong>أضف <code dir="ltr">WITH COPY_ONLY</code></strong> لأي نسخة احتياطية خارج الجدول الآلي الرسمي (تصدير للـ <bdi dir="ltr">QA</bdi>، ترحيل مؤقت، أرشفة يدوية).</li>
+<li><strong>اتبع قاعدة 3-2-1:</strong> 3 نسخ من البيانات، على وسيطي تخزين مختلفين، منها نسخة واحدة على الأقل <bdi dir="ltr">Off-site / Immutable</bdi> ضد الـ <bdi dir="ltr">Ransomware.</bdi></li>
+<li><strong>لا تعتمد على <code dir="ltr">RESTORE VERIFYONLY</code> وحده كدليل على سلامة النسخ؛</strong> اختبر الـ <code dir="ltr">RESTORE</code> الفعلي دورياً على سيرفر اختبار معزول (<code dir="ltr">DBCC CHECKDB</code> بعد الاسترداد!).</li>
+</ol>
+<hr/>
+<h2 dir="ltr" id="10-senior-insights" style="text-align: right;">10. Senior Insights</h2>
+<ul>
+<li>
+<p><strong>لماذا <code dir="ltr">RESTORE VERIFYONLY</code> لا يضمن 100% نجاح الاسترداد؟</strong>
+<code dir="ltr">VERIFYONLY</code> يقرأ ملف الـ <bdi dir="ltr">Backup</bdi> ويتأكد من أن الـ <bdi dir="ltr">Header</bdi> والـ <bdi dir="ltr">Checksums</bdi> سليمة والملف غير مقطوع، لكنه <strong>لا يختبر</strong> هل ملفات البيانات نفسها سليمة منطقياً (<bdi dir="ltr">Logical Corruption</bdi> في الـ <bdi dir="ltr">B-Tree</bdi>!) أم لا، ولا يختبر وجود مساحة كافية أو تعارض أسماء! المعيار الذهبي عند الـ <bdi dir="ltr">Seniors</bdi> هو: <strong>"A backup is NOT a backup until you have successfully restored it and run <code dir="ltr">DBCC CHECKDB</code> on it!"</strong></p>
+</li>
+<li>
+<p><strong>أثر <code dir="ltr">BACKUP</code> على الـ <bdi dir="ltr">Performance:</bdi></strong> على عكس ما يظن البعض، <code dir="ltr">WITH COMPRESSION</code> عادةً <strong>يُسرّع</strong> الـ <bdi dir="ltr">Backup</bdi> (رغم استهلاك <bdi dir="ltr">CPU</bdi> إضافي بسيط) لأن عنق الزجاجة في قواعد البيانات هو دائماً الـ <strong>Disk I/O</strong>، وكتابة 20 <bdi dir="ltr">GB</bdi> مضغوطة أسرع بـ 4 أضعاف من كتابة 100 <bdi dir="ltr">GB</bdi> غير مضغوطة!</p>
+</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="11-interview-questions" style="text-align: right;">11. Interview Questions</h2>
+<h3 id="q1-junior-differential-backup-transaction-log-backup"><bdi dir="ltr">Q1</bdi> (<bdi dir="ltr">Junior</bdi>): إيه الفرق بين <bdi dir="ltr">Differential Backup</bdi> و <bdi dir="ltr">Transaction Log Backup</bdi>؟</h3>
+<p><strong>Model Answer:</strong>
+الـ <strong>Differential Backup</strong> ينسخ كل الـ <bdi dir="ltr">Data Extents</bdi> التي تغيرت منذ <strong>آخر <bdi dir="ltr">Full Backup</bdi></strong> (تراكمي)، ويعمل في كل الـ <bdi dir="ltr">Recovery Models</bdi> (<code dir="ltr">SIMPLE</code>, <code dir="ltr">FULL</code>, <code dir="ltr">BULK_LOGGED</code>)، وهدفه تسريع وقت الـ <bdi dir="ltr">Restore</bdi> (<code dir="ltr">RTO</code>). أما الـ <strong>Transaction Log Backup</strong> فينسخ سجلات المعاملات منذ <strong>آخر <bdi dir="ltr">Log Backup</bdi></strong> فقط (سلسلة متصلة بـ <bdi dir="ltr">LSN</bdi>)، ويعمل فقط في <code dir="ltr">FULL</code>/<code dir="ltr">BULK_LOGGED</code>، ويفرّغ الـ <bdi dir="ltr">Log</bdi>، وهدفه تقليل فقدان البيانات (<code dir="ltr">RPO</code>) وتمكين <strong>Point-in-Time Recovery</strong>.</p>
+<ul>
+<li><strong>Follow-up:</strong> لو عندك <bdi dir="ltr">Full</bdi> يوم الأحد، و <bdi dir="ltr">Diff</bdi> يوم الاثنين والثلاثاء والأربعاء، وحصلت كارثة يوم الأربعاء، أي ملفات <bdi dir="ltr">Diff</bdi> هتعملها <bdi dir="ltr">Restore</bdi>؟ (الإجابة: <strong>الأربعاء فقط</strong> لأن الـ <bdi dir="ltr">Differential</bdi> تراكمي!).</li>
+<li><strong>Red Flag Answer:</strong> "لازم أعمل <bdi dir="ltr">Restore</bdi> لـ <bdi dir="ltr">Diff</bdi> الاثنين ثم الثلاثاء ثم الأربعاء بالترتيب."</li>
+</ul>
+<h3 id="q2-mid-full-backup-copy_only-restore"><bdi dir="ltr">Q2</bdi> (<bdi dir="ltr">Mid</bdi>): ليه أخذ <code dir="ltr">Full Backup</code> عادي (بدون <code dir="ltr">COPY_ONLY</code>) في منتصف الأسبوع ممكن يسبب كارثة لخطة الـ <bdi dir="ltr">Restore</bdi>؟</h3>
+<p><strong>Model Answer:</strong>
+لأن الـ <bdi dir="ltr">Full Backup</bdi> العادي يقوم بتصفير صفحات الـ <strong>DCM (Differential Changed Map)</strong> ويصبح هو الـ <strong>Differential Base</strong> الجديد! فإذا قام المطور بأخذ <bdi dir="ltr">Full Backup</bdi> يدوي على جهازه ثم حذفه، فإن أي <bdi dir="ltr">Differential Backup</bdi> مجدول بعده سيعتمد على <code dir="ltr">DatabaseBackupLSN</code> الخاص بذلك الملف المحذوف، وعند الكارثة <strong>سيفشل استرداد الـ <bdi dir="ltr">Differential</bdi> على الـ <bdi dir="ltr">Full Backup</bdi> الرسمي</strong>! الحل هو استخدام <strong><code dir="ltr">WITH COPY_ONLY</code></strong> دائماً للنسخ الاستثنائية.</p>
+<ul>
+<li><strong>Follow-up:</strong> ماذا يفعل <code dir="ltr">WITH COPY_ONLY</code> عند استخدامه مع <code dir="ltr">BACKUP LOG</code>؟ (الإجابة: ينسخ الـ <bdi dir="ltr">Log</bdi> دون تفريغ الـ <bdi dir="ltr">VLFs</bdi> فلا يكسر الـ <bdi dir="ltr">Log Chain</bdi> المجدولة).</li>
+<li><strong>Red Flag Answer:</strong> "<code dir="ltr">COPY_ONLY</code> معناها إنه بيعمل نسخة <bdi dir="ltr">Read-Only</bdi> بس."</li>
+</ul>
+<h3 id="q3-senior-tail-log-backup-sql-server-mdf"><bdi dir="ltr">Q3</bdi> (<bdi dir="ltr">Senior</bdi>): ما هو الـ <bdi dir="ltr">Tail-Log Backup</bdi>، ومتى يجبرك <bdi dir="ltr">SQL Server</bdi> على أخذه، وكيف تأخذه حتى لو تلف ملف الـ <code dir="ltr">.mdf</code> تماماً؟</h3>
+<p><strong>Model Answer:</strong>
+الـ <strong>Tail-Log Backup</strong> هو نسخة احتياطية لآخر سجلات الـ <bdi dir="ltr">Transaction Log</bdi> النشطة التي لم تُنسخ بعد قبل تنفيذ <code dir="ltr">RESTORE</code>. في نموذجي <code dir="ltr">FULL</code> و <code dir="ltr">BULK_LOGGED</code>، يمنعك <bdi dir="ltr">SQL Server</bdi> من عمل <code dir="ltr">RESTORE DATABASE</code> قبل أخذ <bdi dir="ltr">Tail-Log Backup</bdi> لحمايتك من خسارة آخر التعديلات (إلا لو تجاوزت ذلك بـ <code dir="ltr">WITH REPLACE</code>). وحتى لو تلف القرص الذي عليه ملف <code dir="ltr">.mdf</code> تماماً، طالما ملف <code dir="ltr">.ldf</code> سليم، يمكنك تنفيذ <strong><code dir="ltr">BACKUP LOG YourDB TO DISK = 'D:\Backups\TailLog.trn' WITH NO_TRUNCATE, NORECOVERY</code></strong> لاستخلاص آخر المعاملات المعتمدة قبل الكارثة وتصل بـ <code dir="ltr">RPO</code> إلى الصفر!</p>
+<ul>
+<li><strong>Follow-up:</strong> إيه الفرق بين <code dir="ltr">WITH NORECOVERY</code> و <code dir="ltr">WITH NO_TRUNCATE</code> في أمر <bdi dir="ltr">Tail-Log Backup</bdi>؟ (الإجابة: <code dir="ltr">NORECOVERY</code> يضع القاعدة في حالة <code dir="ltr">RESTORING</code> ويمنع اتصالات جديدة؛ و <code dir="ltr">NO_TRUNCATE</code> يسمح بأخذ الـ <bdi dir="ltr">Log Backup</bdi> حتى لو ملف البيانات <code dir="ltr">.mdf</code> تالف أو مفقود).</li>
+<li><strong>Red Flag Answer:</strong> "لو ملف <code dir="ltr">.mdf</code> اتحرق خلاص كل البيانات اللي بعد آخر <bdi dir="ltr">Log Backup</bdi> ضاعت ومفيش حل."</li>
+</ul>
+<hr/>
+<h2 dir="ltr" id="12-cheat-sheet" style="text-align: right;">12. Cheat Sheet</h2>
+<table>
+<thead>
+<tr>
+<th>الأمر / الخيار</th>
+<th>الوظيفة</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code dir="ltr">BACKUP DATABASE DB TO DISK = 'D:\Backups\DB_Full.bak' WITH COMPRESSION, CHECKSUM</code></td>
+<td><bdi dir="ltr">Full Backup</bdi> مضغوط ومفحوص</td>
+</tr>
+<tr>
+<td><code dir="ltr">BACKUP DATABASE DB TO DISK = 'D:\Backups\DB_Diff.bak' WITH DIFFERENTIAL, COMPRESSION, CHECKSUM</code></td>
+<td><bdi dir="ltr">Differential Backup</bdi> تراكمي منذ آخر <bdi dir="ltr">Full</bdi></td>
+</tr>
+<tr>
+<td><code dir="ltr">BACKUP LOG DB TO DISK = 'D:\Backups\DB_Log.trn' WITH COMPRESSION, CHECKSUM</code></td>
+<td>Transaction Log Backup + Truncation</td>
+</tr>
+<tr>
+<td><code dir="ltr">WITH COPY_ONLY</code></td>
+<td>نسخة استثنائية لا تكسر الـ <bdi dir="ltr">Differential Base</bdi> ولا الـ <bdi dir="ltr">Log Chain</bdi></td>
+</tr>
+<tr>
+<td><code dir="ltr">BACKUP LOG DB TO DISK = 'D:\Backups\DB_Tail.trn' WITH NO_TRUNCATE, NORECOVERY</code></td>
+<td><bdi dir="ltr">Tail-Log Backup</bdi> لإنقاذ آخر التغييرات قبل الـ <bdi dir="ltr">Restore</bdi></td>
+</tr>
+<tr>
+<td><code dir="ltr">RESTORE VERIFYONLY / HEADERONLY / FILELISTONLY</code></td>
+<td>فحص سلامة النسخة وقراءة الـ <bdi dir="ltr">LSN</bdi> وأسماء الملفات المنطقية</td>
+</tr>
+</tbody>
+</table>
+  </main>
+  <script>
+(function() {
+  const saved = localStorage.getItem('sg-theme');
+  if (saved) document.documentElement.setAttribute('data-theme', saved);
+  const btn = document.getElementById('themeToggle');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', cur);
+      localStorage.setItem('sg-theme', cur);
+    });
+  }
+})();
+</script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    if (window.mermaid) {
+      mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'loose' });
+    }
+  </script>
+</body>
+</html>
